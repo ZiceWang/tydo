@@ -115,6 +115,19 @@ def _trim_paragraphs(tree):
             paragraph[-1].tail = paragraph[-1].tail.rstrip(" \t\r\n") or None
 
 
+def _comparison_html(tree):
+    _trim_paragraphs(tree)
+    if tree.find(".//math") is None:
+        for style in tree.xpath("//head/style[not(@*)]"):
+            css = style.text or ""
+            if css.startswith("/* Alignment */\nmtable.right-align mtd,") and (
+                "/* Other rules for scriptlevel, displaystyle and math-shift */" in css
+            ):
+                # Typst can include its built-in MathML CSS for formulas rendered only inside SVG.
+                style.drop_tree()
+    return html.tostring(tree)
+
+
 def _remove_empty_paragraph(paragraph):
     if not paragraph.attrib and not len(paragraph) and not (paragraph.text or "").strip():
         paragraph.drop_tree()
@@ -148,13 +161,10 @@ def _unpaint(tree, split_inline):
             paragraph.addnext(after)
             _remove_empty_paragraph(after)
         _remove_empty_paragraph(paragraph)
-    _trim_paragraphs(tree)
-    return html.tostring(tree)
+    return _comparison_html(tree)
 
 
 def drawing_replay_matches(original, replay):
-    """Ignore only drawing markers and paragraph breaks caused by omitted inline shapes."""
-    expected = copy.deepcopy(original)
-    _trim_paragraphs(expected)
-    baseline = html.tostring(expected)
+    """Compare layouts after removing artifacts introduced by inserted drawing frames."""
+    baseline = _comparison_html(copy.deepcopy(original))
     return any(_unpaint(copy.deepcopy(replay), split) == baseline for split in (False, True))

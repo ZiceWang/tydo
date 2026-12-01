@@ -1,6 +1,7 @@
 from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
+import pytest
 from lxml import etree
 
 from typ2docx import ConversionOptions, convert
@@ -97,8 +98,10 @@ def test_stack_with_semantic_content_remains_a_reported_loss(tmp_path):
     assert [item["status"] for item in stacks] == ["mapped", "unmapped"]
 
 
-def test_drawing_formula_labels_keep_body_equations_editable(tmp_path):
+@pytest.mark.parametrize("with_body_math", [False, True])
+def test_drawing_formula_labels_keep_body_equations_editable(tmp_path, with_body_math):
     source = tmp_path / "equations.typ"
+    body = " Editable body equation: $x+y$." if with_body_math else ""
     source.write_text(
         """#let labeled-axis(label) = block(width: 35mm, height: 12mm)[
   #align(top)[
@@ -108,8 +111,8 @@ def test_drawing_formula_labels_keep_body_equations_editable(tmp_path):
 ]
 #figure(labeled-axis([$sqrt(x^2+y^2)$]), caption: [Labeled axis]) <axis>
 
-See @axis. Editable body equation: $x+y$.
-""",
+See @axis."""
+        + body,
         encoding="utf-8",
     )
     result = convert(source, options=ConversionOptions(strict=True))
@@ -120,8 +123,10 @@ See @axis. Editable body equation: $x+y$.
         svg = etree.fromstring(package.read(vector))
         assert svg.xpath('//*[local-name()="use"]')  # Formula glyphs on the otherwise plain axis.
         document = etree.fromstring(package.read("word/document.xml"))
-        [body_math] = document.xpath('//*[local-name()="oMath"]')
-        assert "x+y" in "".join(body_math.itertext())
+        body_equations = document.xpath('//*[local-name()="oMath"]')
+        assert len(body_equations) == int(with_body_math)
+        if with_body_math:
+            assert "x+y" in "".join(body_equations[0].itertext())
 
 
 def test_typst_and_html_images_keep_their_own_evaluated_widths(tmp_path):

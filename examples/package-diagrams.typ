@@ -3,6 +3,7 @@
 #import "@preview/fletcher:0.6.0": diagram, node, edge
 
 #set document(title: "Diagrams from imported Typst functions", date: none)
+#let include-text = sys.inputs.at("text", default: "yes") == "yes"
 
 #let chart(values) = cetz.canvas({
   import cetz.draw: *
@@ -23,10 +24,12 @@
   node((1, 0), last),
 )
 
-= Diagrams from imported Typst functions
+#if include-text [= Diagrams from imported Typst functions]
 
 #figure(chart((1.2, 1.8)), caption: [Measurements drawn with CeTZ]) <bars>
 
 #figure(workflow([Input], [Output]), caption: [Workflow drawn with Fletcher]) <flow>
 
-See @bars for the measurements and @flow for the workflow. The difference is $x_2 - x_1$.
+#if include-text [
+  See @bars for the measurements and @flow for the workflow. The difference is $x_2 - x_1$.
+]
