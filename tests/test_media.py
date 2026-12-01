@@ -95,3 +95,30 @@ def test_stack_with_semantic_content_remains_a_reported_loss(tmp_path):
         item for item in result.audit["typst_diagnostics"] if item["message"].startswith("stack ")
     ]
     assert [item["status"] for item in stacks] == ["mapped", "unmapped"]
+
+
+def test_drawing_formula_labels_keep_body_equations_editable(tmp_path):
+    source = tmp_path / "equations.typ"
+    source.write_text(
+        """#let labeled-axis(label) = block(width: 35mm, height: 12mm)[
+  #align(top)[
+    #place(top + left, dy: 8mm, line(length: 30mm))
+    #place(top + left, dx: 5mm, label)
+  ]
+]
+#figure(labeled-axis([$sqrt(x^2+y^2)$]), caption: [Labeled axis]) <axis>
+
+See @axis. Editable body equation: $x+y$.
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_drawings"] == 1
+    assert result.audit["figure_SEQ"] == result.audit["caption_REF"] == 1
+    with ZipFile(result.output) as package:
+        [vector] = [name for name in package.namelist() if name.endswith(".svg")]
+        svg = etree.fromstring(package.read(vector))
+        assert svg.xpath('//*[local-name()="use"]')  # Formula glyphs on the otherwise plain axis.
+        document = etree.fromstring(package.read("word/document.xml"))
+        [body_math] = document.xpath('//*[local-name()="oMath"]')
+        assert "x+y" in "".join(body_math.itertext())

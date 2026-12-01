@@ -10,7 +10,7 @@
   for (i, value) in values.enumerate() {
     let x = 0.4 + i * 1.1
     rect((x, 0), (x + 0.6, value), fill: (blue, orange).at(i))
-    content((x + 0.3, value + 0.25), [#value])
+    content((x + 0.3, value + 0.25), [$x_#(i + 1) = #value$])
   }
 })
 
@@ -29,4 +29,4 @@
 
 #figure(workflow([Input], [Output]), caption: [Workflow drawn with Fletcher]) <flow>
 
-See @bars for the measurements and @flow for the workflow.
+See @bars for the measurements and @flow for the workflow. The difference is $x_2 - x_1$.

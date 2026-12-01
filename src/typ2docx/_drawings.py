@@ -19,6 +19,10 @@ _PICTURE_RULE = """
 _COMPOSITION_RULES = """
 #let tw-drawing-info(node) = {
   let kind = repr(node.func())
+  if node.func() == math.equation {
+    let inline-label = node.fields().at("block", default: true) == false and not node.has("label")
+    return (valid: inline-label, paints: false, placed: false)
+  }
   let primitive = kind in ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
   let decoration = kind in (
     "stack", "rotate", "scale", "move", "skew", "block", "box", "pad",
