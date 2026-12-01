@@ -112,6 +112,8 @@ Final sentinel after the long table. Back to @stress-start and @stress-wide.
   #align(right)[Right-aligned *stress* paragraph.]
   #align(top + right)[Text with compound alignment that is expected to be audited.]
   #grid(columns: 2, [Left grid cell], [Right grid cell])
-  #grid(columns: (1fr, 2fr), [Unequal first track], [Unequal second track])
+  #let weighted-grid(first, second) = grid(columns: (1fr, 3fr), first, second)
+  #weighted-grid([A deliberately long *bold label*], [_Value_])
+  #grid(columns: (20mm, auto), [Mixed first track], [Mixed second track])
   Edge sentinel after the unsupported constructs.
 ]

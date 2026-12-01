@@ -33,6 +33,9 @@ def format_tables(
                 column += tc.grid_span
             rows.append((row, cells))
         assignment_role = assignment_roles.get(table._tbl)
+        pr = table._tbl.tblPr
+        tw = pr.find(qn("w:tblW"))
+        grid_widths = [col.width or 0 for col in table.columns]
         if assignment_role == "cover-page" and count == 2:
             table_width = 160 * 0.82
             widths = [table_width * ratio for ratio in (0.4, 0.6)]
@@ -44,6 +47,9 @@ def format_tables(
         elif not general and count in (2, 3) and table._tbl not in wide_nodes:
             base = [31, 27, 25.5] if count == 3 else [48, 35.5]
             widths = [w * table_width / 83.5 for w in base]
+        elif general and tw.get(qn("w:type")) == "pct" and all(grid_widths):
+            total = sum(grid_widths)
+            widths = [table_width * width / total for width in grid_widths]
         else:
             weights = [4] * count
             for _, cells in rows:
@@ -53,8 +59,6 @@ def format_tables(
             widths = [table_width * w / sum(weights) for w in weights]
         for col, w in zip(table.columns, widths):
             col.width = Mm(w)
-        pr = table._tbl.tblPr
-        tw = pr.find(qn("w:tblW"))
         tw.set(qn("w:w"), str(round(table_width * 1440 / 25.4)))
         tw.set(qn("w:type"), "dxa")
         if not general:

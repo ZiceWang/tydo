@@ -208,23 +208,38 @@ def recover_html_layout(
 #show colbreak: it => if not it.weak {
   html.elem("div", attrs: ("data-tw-auto-break": "column"))[]
 } else { it }"""
+    if try_grids or try_alignment:
+        probe += """
+#let tw-inline(c) = {
+  if c.func() == text or repr(c.func()) in ("space", "linebreak") { true }
+  else if c.func() in (strong, emph) { tw-inline(c.body) }
+  else if repr(c.func()) == "sequence" { c.children.all(tw-inline) }
+  else { false }
+}"""
     if try_grids:
         probe += """
 #show grid: it => {
   let n = it.columns.len()
   let cells = it.children
+  let fractional = it.columns.all(x => type(x) == fraction and x / 1fr > 0)
   let suitable = (
-    n > 0 and it.columns.all(x => x == auto) and cells.len() > 0 and
+    n > 0 and (fractional or it.columns.all(x => x == auto)) and cells.len() > 0 and
     calc.rem(cells.len(), n) == 0 and cells.all(c => {
       let fields = c.fields()
       (c.func() == grid.cell and fields.at("x", default: auto) == auto and
         fields.at("y", default: auto) == auto and fields.at("colspan", default: 1) == 1 and
-        fields.at("rowspan", default: 1) == 1 and c.body.func() == text)
+        fields.at("rowspan", default: 1) == 1 and tw-inline(c.body))
     })
   )
   if suitable {
+    let tracks = if fractional {
+      let total = it.columns.sum()
+      html.elem("colgroup", it.columns.map(track =>
+        html.elem("col", attrs: (style: "width: " + str(100 * (track / total)) + "%"))
+      ).sum())
+    }
     html.elem("div", attrs: ("data-tw-auto-break": "grid"),
-      html.elem("table", html.elem("tbody",
+      html.elem("table", tracks + html.elem("tbody",
         cells.chunks(n).map(row =>
           html.elem("tr", row.map(c => html.elem("td", c.body)).sum())
         ).sum()
@@ -234,12 +249,6 @@ def recover_html_layout(
 }"""
     if try_alignment:
         probe += """
-#let tw-inline(c) = {
-  if c.func() == text or repr(c.func()) in ("space", "linebreak") { true }
-  else if c.func() in (strong, emph) { tw-inline(c.body) }
-  else if repr(c.func()) == "sequence" { c.children.all(tw-inline) }
-  else { false }
-}
 #show align: it => {
   let direction = repr(it.alignment)
   if direction in ("left", "center", "right") and tw-inline(it.body) {
