@@ -48,6 +48,11 @@ def format_tables(
             base = [31, 27, 25.5] if count == 3 else [48, 35.5]
             widths = [w * table_width / 83.5 for w in base]
         elif general and tw.get(qn("w:type")) == "pct" and all(grid_widths):
+            # Pandoc writes the overall share in fiftieths of a percent. Resolve
+            # it against the current Word column or explicitly wide section.
+            preferred = int(tw.get(qn("w:w")))
+            if 0 < preferred < 5000:
+                table_width *= preferred / 5000
             total = sum(grid_widths)
             widths = [table_width * width / total for width in grid_widths]
         else:

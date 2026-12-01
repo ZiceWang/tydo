@@ -235,8 +235,12 @@ def recover_html_layout(
   let n = it.columns.len()
   let cells = it.children
   let fractional = it.columns.all(x => type(x) == fraction and x / 1fr > 0)
+  let percentage = (
+    n > 0 and it.columns.all(x => type(x) == relative and x.ratio > 0% and x.length == 0pt) and
+    it.columns.map(x => x.ratio).sum() <= 100%
+  )
   let suitable = (
-    n > 0 and (fractional or it.columns.all(x => x == auto)) and cells.len() > 0 and
+    n > 0 and (fractional or percentage or it.columns.all(x => x == auto)) and cells.len() > 0 and
     cells.all(c => {
       let fields = c.fields()
       (c.func() == grid.cell and fields.at("x", default: auto) == auto and
@@ -245,10 +249,15 @@ def recover_html_layout(
     })
   )
   if suitable {
-    let tracks = if fractional {
+    let weights = if fractional {
       let total = it.columns.sum()
-      html.elem("colgroup", it.columns.map(track =>
-        html.elem("col", attrs: (style: "width: " + str(100 * (track / total)) + "%"))
+      it.columns.map(track => 100 * (track / total))
+    } else if percentage {
+      it.columns.map(track => track.ratio / 1%)
+    } else { () }
+    let tracks = if weights.len() > 0 {
+      html.elem("colgroup", weights.map(weight =>
+        html.elem("col", attrs: (style: "width: " + str(weight) + "%"))
       ).sum())
     }
     let missing = calc.rem(n - calc.rem(cells.len(), n), n)

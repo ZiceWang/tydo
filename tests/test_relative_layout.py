@@ -58,3 +58,26 @@ def test_graphics_only_document_uses_source_page_settings(tmp_path):
     [size] = document.iterfind(f".//{W}pgSz")
     assert int(size.get(f"{W}w")) == round(120 * 1440 / 25.4)
     assert int(size.get(f"{W}h")) == round(160 * 1440 / 25.4)
+
+
+def test_percentage_grid_tracks_keep_partial_table_width(tmp_path):
+    source = tmp_path / "relative-grid.typ"
+    source.write_text(
+        """#set page(width: 240pt, height: 350pt, margin: 20pt)
+#let legend(item, key) = grid(columns: (15%, 35%), item, key)
+= Relative grid
+#legend[Metric][Description]
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_grids"] == 1
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    [table] = document.iterfind(f".//{W}tbl")
+    width = table.find(f"{W}tblPr/{W}tblW")
+    assert width.get(f"{W}type") == "dxa" and width.get(f"{W}w") == "2000"
+    assert [column.get(f"{W}w") for column in table.iterfind(f"{W}tblGrid/{W}gridCol")] == [
+        "600",
+        "1400",
+    ]
