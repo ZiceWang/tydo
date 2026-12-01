@@ -16,6 +16,7 @@ from ._drawings import (
     drawing_rules,
     unwrap_drawing_images,
 )
+from ._html import discard_unused_math_styles
 from ._svg_html import parse_typst_html
 from .model import ConversionError
 
@@ -224,6 +225,7 @@ def recover_html_layout(
 #let tw-inline(c) = {
   if c.func() == text or repr(c.func()) in ("space", "linebreak") { true }
   else if c.func() in (strong, emph) { tw-inline(c.body) }
+  else if c.func() == math.equation { c.fields().at("block", default: true) == false and not c.has("label") }
   else if repr(c.func()) == "sequence" { c.children.all(tw-inline) }
   else { false }
 }"""
@@ -314,7 +316,10 @@ def recover_html_layout(
     if drawing_marks:
         matches = drawing_replay_matches(tree, stripped)
     else:
-        matches = html.tostring(stripped) == html.tostring(tree)
+        baseline = copy.deepcopy(tree)
+        discard_unused_math_styles(baseline)
+        discard_unused_math_styles(stripped)
+        matches = html.tostring(stripped) == html.tostring(baseline)
     if not matches:
         return rejected("Layout replay changed unrelated HTML content.")
     for mark in candidate.xpath("//*[@data-tw-auto-break]"):

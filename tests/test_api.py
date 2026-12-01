@@ -110,3 +110,31 @@ def test_macro_with_nested_plain_blocks_preserves_grid_and_alignment(tmp_path):
             '//w:p[.//w:t="Ready"]/w:pPr/w:jc[@w:val="center"]', namespaces=namespaces
         )
         assert document.xpath('//w:tbl[.//w:t="Metric" and .//w:t="Value"]', namespaces=namespaces)
+
+
+def test_inline_math_remains_editable_in_recovered_grid_and_alignment(tmp_path):
+    source = tmp_path / "statistics.typ"
+    source.write_text(
+        """#let stats(name, value) = grid(columns: (1fr, 2fr), [#name], [#value])
+= Values
+#stats[Root][$sqrt(x)$]
+
+#align(right)[Difference $x-y$.]
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["omml"] == 2
+    assert (
+        result.audit["layout"]["recovered_grids"]
+        == result.audit["layout"]["recovered_alignments"]
+        == 1
+    )
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        namespaces = {
+            "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+            "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
+        }
+        assert document.xpath('//w:tbl[.//w:t="Root"]//m:oMath', namespaces=namespaces)
+        assert document.xpath('//w:p[w:pPr/w:jc[@w:val="right"]]/m:oMath', namespaces=namespaces)

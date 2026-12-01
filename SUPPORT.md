@@ -20,8 +20,8 @@ uv run typ2docx "D:\my-project\main.typ" --output "D:\my-project\main.docx"
 | `bibliography` | 保留参考文献和引用链接，编号内容来自 Typst |
 | 单一页面设置 | 从 Typst 分页求值读取纸张尺寸、横竖版、绝对及百分比页边距、一到四栏及栏距。默认 `4%` 和百分比加固定长度的栏距按正文宽度计算，也支持模板或宏设置这些参数 |
 | 页码、`pagebreak()`、`colbreak()` | 支持连续十进制页码和起始页码，以及正文顶层普通分页和换栏。Word 使用原生页码域和分页、换栏符 |
-| 简单 `grid` | 正文、普通 `block` 及顶层 `figure` 中无合并或显式坐标的矩形网格转成可编辑 Word 表格，支持全 `auto` 或全正数 `fr` 列、普通文字、粗体、斜体和软换行。`fr` 比例保留，网格间距、行高和单元格装饰列在审计中 |
-| 水平 `align` | 正文或普通 `block` 中含纯文本、粗体和斜体的段落可用 Word 原生左对齐、居中或右对齐 |
+| 简单 `grid` | 正文、普通 `block` 及顶层 `figure` 中无合并或显式坐标的矩形网格转成可编辑 Word 表格，支持全 `auto` 或全正数 `fr` 列、普通文字、粗体、斜体、软换行和行内公式。`fr` 比例保留，网格间距、行高和单元格装饰列在审计中 |
+| 水平 `align` | 正文或普通 `block` 中含文字、粗斜体或行内公式的段落可用 Word 原生左对齐、居中或右对齐 |
 | 固定页眉页脚 | 整篇一致的纯文本写入 Word 原生页眉页脚。字体和垂直位置使用 Word 的排版设置 |
 
 每次导出的 `.audit.json` 里，`layout.applied_mm` 记录实际应用的页面设置，`layout.issues` 记录有意降级或没有取得的版式。Typst HTML 诊断带源文件、行列和 `mapped` 或 `unmapped` 状态。`pandoc_warnings` 记录 Pandoc 的警告。加 `--strict` 时，未映射的告警和降级会阻止写出 DOCX。HTML 实验功能通告和已恢复的诊断不算失败。

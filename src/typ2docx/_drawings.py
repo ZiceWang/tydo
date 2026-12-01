@@ -4,6 +4,8 @@ import copy
 
 from lxml import html
 
+from ._html import discard_unused_math_styles
+
 PRIMITIVES = ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
 COMPOSITIONS = ("stack", "rotate", "scale", "move", "skew")
 CANVAS_TRIGGERS = ("place", "align")
@@ -117,14 +119,7 @@ def _trim_paragraphs(tree):
 
 def _comparison_html(tree):
     _trim_paragraphs(tree)
-    if tree.find(".//math") is None:
-        for style in tree.xpath("//head/style[not(@*)]"):
-            css = style.text or ""
-            if css.startswith("/* Alignment */\nmtable.right-align mtd,") and (
-                "/* Other rules for scriptlevel, displaystyle and math-shift */" in css
-            ):
-                # Typst can include its built-in MathML CSS for formulas rendered only inside SVG.
-                style.drop_tree()
+    discard_unused_math_styles(tree)
     return html.tostring(tree)
 
 

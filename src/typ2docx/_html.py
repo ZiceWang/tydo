@@ -7,6 +7,17 @@ from lxml import html
 _CHINESE_SCRIPTS = {"CN": "Hans", "SG": "Hans", "TW": "Hant", "HK": "Hant", "MO": "Hant"}
 
 
+def discard_unused_math_styles(tree):
+    """Strip Typst's generated MathML style if the remaining HTML has no math."""
+    if tree.find(".//math") is None:
+        for style in tree.xpath("//head/style[not(@*)]"):
+            css = style.text or ""
+            if css.startswith("/* Alignment */\nmtable.right-align mtd,") and (
+                "/* Other rules for scriptlevel, displaystyle and math-shift */" in css
+            ):
+                style.drop_tree()
+
+
 def prepare_standard_blocks(tree, general):
     """Translate semantics that Pandoc's HTML reader would otherwise flatten."""
     language = tree.get("lang", "").split("-")
