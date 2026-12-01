@@ -13,6 +13,7 @@ from docx.document import Document as WordDocument
 from lxml import html
 
 from . import _equations, _figures, _html, _sections, _styles
+from ._media import add_svg_fallbacks
 from ._package import build_report, save_stable_docx
 from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
@@ -44,6 +45,7 @@ class PreparedDocument:
     warnings: list[str]
     typst_diagnostics: list[dict[str, Any]]
     pandoc_warnings: list[str]
+    media: dict[str, Any]
 
 
 def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedDocument:
@@ -101,9 +103,11 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         for line in pandoc.stderr.splitlines()
         if line.startswith("[WARNING]")
     ]
+    doc = Document(intermediate)
+    media = add_svg_fallbacks(doc, directory / "vector-fallbacks", cfg.typst, pandoc_warnings)
     # Pandoc prefixes bookmark names with an underscore in its DOCX writer.
     return PreparedDocument(
-        Document(intermediate),
+        doc,
         layout,
         full_mm,
         column_mm,
@@ -117,6 +121,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         warnings,
         typst_diagnostics,
         pandoc_warnings,
+        media,
     )
 
 
@@ -227,6 +232,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         static_equations=len(prepared.static_equations),
     )
     audit["layout"] = layout
+    audit["media"] = prepared.media
     unmapped = [item for item in prepared.typst_diagnostics if item["status"] == "unmapped"]
     losses = [
         *(
