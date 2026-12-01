@@ -13,7 +13,7 @@ from docx.document import Document as WordDocument
 from lxml import html
 
 from . import _equations, _figures, _html, _sections, _styles
-from ._media import add_svg_fallbacks
+from ._media import prepare_picture_media
 from ._package import build_report, save_stable_docx
 from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
@@ -39,7 +39,7 @@ class PreparedDocument:
     figures: list[dict[str, Any]]
     semantic: dict[str, Any]
     source_info: dict[str, Any]
-    picture_widths: list[str | None]
+    picture_widths: dict[str, list[str | None]]
     numbering: dict
     equation_markers: dict
     equation_parens: dict
@@ -107,7 +107,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         if line.startswith("[WARNING]")
     ]
     doc = Document(intermediate)
-    media = add_svg_fallbacks(doc, directory / "vector-fallbacks", cfg.typst, pandoc_warnings)
+    media = prepare_picture_media(doc, directory / "vector-fallbacks", cfg.typst, pandoc_warnings)
     # Pandoc prefixes bookmark names with an underscore in its DOCX writer.
     return PreparedDocument(
         doc,

@@ -53,7 +53,7 @@ uv run typ2docx "D:\my-project\main.typ" --output "D:\my-project\main.docx"
 | 公式 | 原生 OMML；十进制公式编号使用 SEQ，引用使用 REF |
 | 不编号公式 | 保留原生数学结构，不增加编号，不占用编号序列 |
 | 脚注 | 转为原生 Word 脚注，从 1 开始连续编号 |
-| 图片 | 按当前栏宽等比例缩放；保留 Pandoc 导出的替代文字。正文 SVG 保留矢量，并在缺少位图时用 Typst 生成 PNG 备份 |
+| 图片 | 按当前栏宽等比例缩放，保留替代文字。正文和脚注内的 SVG 都保留矢量，并在缺少位图时用 Typst 生成 PNG 备份 |
 | 基本绘图指令 | 自动识别 Typst 执行后得到的 `rect`、`square`、`circle`、`ellipse`、`line`、`polygon`、`curve`。原生绘制结果作为 SVG 图片，独立图或带题注的图可保留引用 |
 | 自定义函数生成的组合图 | 图元、短文字与无标签的行内公式可合成整张 SVG，支持 `stack`、图形变换，以及固定尺寸 `block` 内的 `place`。图内公式随图保留。含标题、列表或独立显示公式的组合继续列在审计中 |
 | CeTZ 与 Fletcher | `examples/package-diagrams.typ` 用 CeTZ 0.5.3 画柱状图、用 Fletcher 0.6.0 画流程图，两张图都作为 SVG 插入，题注和引用使用 Word 域。首次运行由 Typst 下载示例依赖 |

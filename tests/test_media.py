@@ -149,3 +149,43 @@ def test_typst_and_html_images_keep_their_own_evaluated_widths(tmp_path):
             for picture in document.xpath('//*[local-name()="inline"]')
         }
         assert widths == {"Typst image": 43 * 12700, "HTML image": 75 * 12700}
+
+
+def test_svg_in_footnote_uses_own_width_and_image_relationships(tmp_path):
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">'
+        b'<rect width="100" height="50" fill="blue"/></svg>'
+    )
+    (tmp_path / "asset.svg").write_bytes(svg)
+    source = tmp_path / "media-notes.typ"
+    source.write_text(
+        """#set page(width: 200pt, height: 350pt, margin: 20pt)
+= Media in notes
+#image("asset.svg", alt: "Before", width: 13pt)
+
+A note.#footnote[See #image("asset.svg", alt: "In note", width: 25%).]
+
+#image("asset.svg", alt: "After", width: 39pt)
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["footnotes"] == 1
+    embed = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+    with ZipFile(result.output) as package:
+        for part, expected in (("document", [13, 39]), ("footnotes", [40])):
+            root = etree.fromstring(package.read(f"word/{part}.xml"))
+            pictures = root.xpath('//*[local-name()="inline"]')
+            assert [int(p.xpath('./*[local-name()="extent"]/@cx')[0]) for p in pictures] == [
+                points * 12700 for points in expected
+            ]
+            relationships = etree.fromstring(package.read(f"word/_rels/{part}.xml.rels"))
+            paths = {
+                relation.get("Id"): str(PurePosixPath("word") / relation.get("Target"))
+                for relation in relationships
+            }
+            for picture in pictures:
+                [blip] = picture.xpath('.//*[local-name()="blip"]')
+                [vector] = blip.xpath('.//*[local-name()="svgBlip"]')
+                assert package.read(paths[vector.get(embed)]) == svg
+                assert package.read(paths[blip.get(embed)]).startswith(b"\x89PNG\r\n\x1a\n")

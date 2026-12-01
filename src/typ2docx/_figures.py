@@ -9,6 +9,7 @@ from docx.shared import Mm, Pt
 from docx.text.paragraph import Paragraph
 from lxml import html
 
+from ._media import picture_stories
 from ._xml import W, element, field, text_run
 from ._xml import element as el
 
@@ -208,42 +209,55 @@ def _css_image_width(value):
 
 
 def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, warnings):
-    matching = len(widths) == len(doc.inline_shapes)
-    if not matching:
-        warnings.append(
-            "The Word picture count differs from the HTML image count; fitted pictures to the current column without CSS widths."
-        )
-    for index, shape in enumerate(doc.inline_shapes):
-        node = shape._inline
-        cell_widths = []
-        while node.getparent() is not None and node.getparent().tag != qn("w:body"):
-            node = node.getparent()
-            if node.tag == qn("w:tc"):
-                cell_width = node.find("w:tcPr/w:tcW", W)
-                if cell_width is not None and cell_width.get(qn("w:type")) == "dxa":
-                    cell_widths.append(Mm(max(1, int(cell_width.get(qn("w:w"))) * 25.4 / 1440 - 4)))
-        limit = Mm(full_mm if node in wide_nodes else column_mm)
-        if cell_widths:
-            limit = min(limit, *cell_widths)
-        desired = min(limit, shape.width)
-        if matching and widths[index] not in (None, "auto"):
-            if css_width := _css_image_width(widths[index]):
-                fraction, points = css_width
-                desired = min(limit, round(limit * fraction + Pt(points)))
-                if desired <= 0:
-                    raise ValueError("Image width must be positive.")
-            else:
-                warnings.append(
-                    f"Image width {widths[index]!r} could not be resolved; fitted its intrinsic size to the current column."
-                )
-        ratio = min(desired / shape.width, Mm(max_height_mm) / shape.height)
-        if abs(ratio - 1) > 0.00001:
-            shape.height = round(shape.height * ratio)
-            shape.width = round(shape.width * ratio)
-        props = shape._inline.find(qn("wp:docPr"))
-        # Pandoc carries image alt text into title/descr; preserve both attributes.
-        if props is not None and not props.get("descr") and props.get("title"):
-            props.set("descr", props.get("title"))
+    remaining = widths.copy()
+    for story in picture_stories(doc):
+        shapes = story.pictures()
+        declared = remaining.pop(story.name, [])
+        if len(declared) != len(shapes):
+            warnings.append(
+                f"The Word picture count differs from the HTML image count in {story.name}. "
+                "Fitted pictures to the current column without CSS widths."
+            )
+            declared = [None] * len(shapes)
+        for shape, width in zip(shapes, declared, strict=True):
+            _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings)
+        if shapes:
+            story.save()
+    if any(remaining.values()):
+        warnings.append("The HTML has footnote images but Word has no footnotes part.")
+
+
+def _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings):
+    node = shape._inline
+    cell_widths = []
+    while node.getparent() is not None and node.getparent().tag != qn("w:body"):
+        node = node.getparent()
+        if node.tag == qn("w:tc"):
+            cell_width = node.find("w:tcPr/w:tcW", W)
+            if cell_width is not None and cell_width.get(qn("w:type")) == "dxa":
+                cell_widths.append(Mm(max(1, int(cell_width.get(qn("w:w"))) * 25.4 / 1440 - 4)))
+    limit = Mm(full_mm if node in wide_nodes else column_mm)
+    if cell_widths:
+        limit = min(limit, *cell_widths)
+    desired = min(limit, shape.width)
+    if width not in (None, "auto"):
+        if css_width := _css_image_width(width):
+            fraction, points = css_width
+            desired = min(limit, round(limit * fraction + Pt(points)))
+            if desired <= 0:
+                raise ValueError("Image width must be positive.")
+        else:
+            warnings.append(
+                f"Image width {width!r} could not be resolved. Fitted its intrinsic size to the current column."
+            )
+    ratio = min(desired / shape.width, Mm(max_height_mm) / shape.height)
+    if abs(ratio - 1) > 0.00001:
+        shape.height = round(shape.height * ratio)
+        shape.width = round(shape.width * ratio)
+    props = shape._inline.find(qn("wp:docPr"))
+    # Pandoc carries image alt text into title/descr; preserve both attributes.
+    if props is not None and not props.get("descr") and props.get("title"):
+        props.set("descr", props.get("title"))
 
 
 def group_figures(doc, figures, xlxb):

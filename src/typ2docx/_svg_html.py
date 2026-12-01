@@ -76,8 +76,11 @@ _CSS_WIDTH = re.compile(r"(?:^|;)\s*width\s*:\s*([^;]+)", re.I)
 
 def image_widths(tree):
     """Read Typst's evaluated image CSS in the order fed to Pandoc."""
-    widths = []
+    widths = {"body": [], "footnotes": []}
     for image in tree.xpath("//body//img"):
         declarations = _CSS_WIDTH.findall(image.get("style", ""))
-        widths.append(declarations[-1].strip() if declarations else None)
+        in_footnotes = image.xpath('ancestor::section[@role="doc-endnotes"]')
+        widths["footnotes" if in_footnotes else "body"].append(
+            declarations[-1].strip() if declarations else None
+        )
     return widths

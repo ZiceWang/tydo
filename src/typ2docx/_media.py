@@ -7,7 +7,13 @@ from hashlib import sha1
 from io import BytesIO
 from pathlib import Path
 
+from docx.opc.constants import RELATIONSHIP_TYPE as RT
+from docx.opc.oxml import serialize_part_xml
+from docx.opc.part import Part
+from docx.oxml import parse_xml
 from docx.oxml.ns import qn
+from docx.shape import InlineShape
+from lxml.etree import _Element
 
 _SVG_BLIP = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip"
 _MISSING_SVG_FALLBACK = re.compile(r"Could not convert image ([0-9a-f]{40})\.svg:")
@@ -15,31 +21,80 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 @dataclass
+class _PictureStory:
+    name: str
+    part: Part
+    root: _Element
+
+    def pictures(self):
+        return [InlineShape(node) for node in self.root.iter(qn("wp:inline"))]
+
+    def save(self):
+        if self.name == "footnotes":
+            # python-docx loads footnotes as an opaque OPC part.
+            self.part._blob = serialize_part_xml(self.root)
+
+
+def picture_stories(doc):
+    yield _PictureStory("body", doc.part, doc.element.body)
+    try:
+        notes = doc.part.part_related_by(RT.FOOTNOTES)
+    except KeyError:
+        return
+    yield _PictureStory("footnotes", notes, parse_xml(notes.blob))
+
+
+def _restore_note_image_relationships(story, document_part, warnings):
+    local_relationships = dict(story.part.rels)
+    restored = 0
+    unresolved = set()
+    embed = qn("r:embed")
+    for node in story.root.iter(qn("a:blip"), _SVG_BLIP):
+        identifier = node.get(embed)
+        if not identifier or identifier in local_relationships:
+            continue
+        # Pandoc can put an image in footnotes.xml but give it a main-part relationship ID.
+        rel = document_part.rels.get(identifier)
+        if rel is not None and rel.reltype == RT.IMAGE and not rel.is_external:
+            node.set(embed, story.part.relate_to(rel.target_part, RT.IMAGE))
+            restored += 1
+        else:
+            unresolved.add(identifier)
+    if unresolved:
+        warnings.append(
+            f"Unresolved footnote image relationships: {', '.join(sorted(unresolved))}."
+        )
+    if restored:
+        story.save()
+    return restored
+
+
+@dataclass
 class _FallbackRequest:
     svg: bytes
     width: float
     height: float
-    blips: list = field(default_factory=list)
+    targets: list[tuple[Part, _Element]] = field(default_factory=list)
 
 
-def _fallback_requests(doc):
+def _fallback_requests(stories):
     requests = {}
-    for shape in doc.inline_shapes:
-        for blip in shape._inline.xpath(".//a:blip"):
-            vector = blip.find(f".//{_SVG_BLIP}")
-            if vector is None or blip.get(qn("r:embed")):
-                continue
-            identifier = vector.get(qn("r:embed"))
-            vector_part = doc.part.related_parts.get(identifier)
-            if not vector_part or vector_part.content_type != "image/svg+xml":
-                continue
-            width, height = shape.width.pt, shape.height.pt
-            request = requests.setdefault(
-                identifier, _FallbackRequest(vector_part.blob, width, height)
-            )
-            if max(width, height) > max(request.width, request.height):
-                request.width, request.height = width, height
-            request.blips.append(blip)
+    for story in stories:
+        for shape in story.pictures():
+            for blip in shape._inline.iter(qn("a:blip")):
+                vector = blip.find(f".//{_SVG_BLIP}")
+                if vector is None or blip.get(qn("r:embed")):
+                    continue
+                vector_part = story.part.related_parts.get(vector.get(qn("r:embed")))
+                if not vector_part or vector_part.content_type != "image/svg+xml":
+                    continue
+                width, height = shape.width.pt, shape.height.pt
+                request = requests.setdefault(
+                    vector_part, _FallbackRequest(vector_part.blob, width, height)
+                )
+                if max(width, height) > max(request.width, request.height):
+                    request.width, request.height = width, height
+                request.targets.append((story.part, blip))
     return list(requests.values())
 
 
@@ -98,10 +153,16 @@ def _render_fallbacks(requests, directory: Path, typst: str):
     return [images[index] for index in expected], None
 
 
-def add_svg_fallbacks(doc, directory: Path, typst: str, pandoc_warnings: list[str]):
-    """Fill missing DrawingML bitmap relations and keep the SVG relation intact."""
-    audit = {"svg_fallbacks": 0, "recovered_pandoc_warnings": []}
-    requests = _fallback_requests(doc)
+def prepare_picture_media(doc, directory: Path, typst: str, pandoc_warnings: list[str]):
+    """Restore footnote image links and fill missing bitmap fallbacks for SVG."""
+    audit = {"svg_fallbacks": 0, "footnote_image_relationships": 0, "recovered_pandoc_warnings": []}
+    stories = list(picture_stories(doc))
+    for story in stories:
+        if story.name == "footnotes":
+            audit["footnote_image_relationships"] += _restore_note_image_relationships(
+                story, doc.part, pandoc_warnings
+            )
+    requests = _fallback_requests(stories)
     if not requests:
         return audit
     images, error = _render_fallbacks(requests, directory, typst)
@@ -111,13 +172,15 @@ def add_svg_fallbacks(doc, directory: Path, typst: str, pandoc_warnings: list[st
         return audit
     successful_hashes = set()
     for request, image in zip(requests, images, strict=True):
-        identifier, _ = doc.part.get_or_add_image(BytesIO(image))
-        for blip in request.blips:
-            blip.set(qn("r:embed"), identifier)
-        audit["svg_fallbacks"] += len(request.blips)
+        image_part = doc.part.package.get_or_add_image_part(BytesIO(image))
+        for owner, blip in request.targets:
+            blip.set(qn("r:embed"), owner.relate_to(image_part, RT.IMAGE))
+        audit["svg_fallbacks"] += len(request.targets)
         # Pandoc gives data-URI media its SHA-1 filename. Only clear warnings for
         # SVGs whose bitmap relationship we actually restored.
         successful_hashes.add(sha1(request.svg, usedforsecurity=False).hexdigest())
+    for story in stories:
+        story.save()
     for warning in list(pandoc_warnings):
         match = _MISSING_SVG_FALLBACK.match(warning)
         if match and match[1] in successful_hashes:
