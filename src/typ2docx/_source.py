@@ -150,10 +150,13 @@ def inspect_paged_layout(source, root, inputs, *, typst):
 
 def _has_supported_marker_parent(mark):
     parent = mark.getparent()
+    kind = mark.get("data-tw-auto-break")
+    if kind in ("grid", "left", "center", "right"):
+        # Pandoc unfolds plain block wrappers into the surrounding Word story.
+        while parent.tag == "div" and not parent.attrib:
+            parent = parent.getparent()
     return parent.tag == "body" or (
-        mark.get("data-tw-auto-break") == "grid"
-        and parent.tag == "figure"
-        and parent.getparent().tag == "body"
+        kind == "grid" and parent.tag == "figure" and parent.getparent().tag == "body"
     )
 
 

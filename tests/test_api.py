@@ -1,6 +1,7 @@
 from zipfile import ZipFile
 
 import pytest
+from lxml import etree
 
 from typ2docx import ConversionOptions, StrictConversionError, convert
 
@@ -85,3 +86,27 @@ A #circle(radius: 2mm, fill: green) mark outside.
         document = package.read("word/document.xml")
         assert b"Editable top-level grid" in document and b"<w:drawing>" in document
         assert b"Nested grid omitted" not in document
+
+
+def test_macro_with_nested_plain_blocks_preserves_grid_and_alignment(tmp_path):
+    source = tmp_path / "panel.typ"
+    source.write_text(
+        """#let panel(value) = block[
+  #block[#align(center)[Status *#value*]]
+  #grid(columns: (1fr, 3fr), [Metric], [Value])
+]
+= Page
+#panel[Ready]
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_alignments"] == 1
+    assert result.audit["layout"]["recovered_grids"] == 1
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        namespaces = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        assert document.xpath(
+            '//w:p[.//w:t="Ready"]/w:pPr/w:jc[@w:val="center"]', namespaces=namespaces
+        )
+        assert document.xpath('//w:tbl[.//w:t="Metric" and .//w:t="Value"]', namespaces=namespaces)
