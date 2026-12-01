@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "typ2docx"
+version = "0.1.0"
+description = "Convert Typst documents to editable Word files with a conversion audit"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = ["python-docx>=1.2,<2", "lxml>=6,<7"]
+
+[project.scripts]
+typ2docx = "typ2docx.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/typ2docx"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

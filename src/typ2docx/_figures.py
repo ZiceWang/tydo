@@ -1,0 +1,260 @@
+"""Figure markers, native captions and image sizing."""
+
+import re
+from collections import Counter
+
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml.ns import qn
+from docx.shared import Mm, Pt
+from docx.text.paragraph import Paragraph
+from lxml import html
+
+from ._xml import W, element, field, text_run
+from ._xml import element as el
+
+
+def prepare_figures(tree, metadata, warnings, positions=None):
+    figures = tree.xpath("//figure")
+    if len(figures) != len(metadata):
+        raise ValueError(
+            "Figure structure differs between Typst evaluation and HTML; "
+            "custom figure show rules need an HTML-compatible branch."
+        )
+    counts = Counter()
+    records = []
+    caption_positions = iter(positions or [])
+    for i, (node, meta) in enumerate(zip(figures, metadata), 1):
+        if node.xpath("ancestor::figure"):
+            raise ValueError("Nested figures are not supported; flatten the figure wrapper.")
+        # Labeled figures must agree; never silently associate the wrong float.
+        if meta["label"] and node.get("id") != meta["label"]:
+            raise ValueError(f"Figure label mismatch: {meta['label']} / {node.get('id')}")
+        wide = meta["scope"] == "parent" and meta["placement"] != "none"
+        if meta["scope"] == "parent" and not wide:
+            warnings.append("scope: parent with placement: none has no full-width effect in Typst.")
+        start, end, token = (f"TWFIGSTART{i:05}", f"TWFIGEND{i:05}", f"TWCAP{i:05}")
+        before, after = html.Element("p"), html.Element("p")
+        before.text, after.text = start, end
+        node.addprevious(before)
+        node.addnext(after)
+        kind = meta["kind"]
+        sequence = "Table" if kind == "table" else "Figure" if kind == "image" else "Float" + str(i)
+        if meta["numbered"]:
+            counts[kind] += 1
+        caption = node.find("figcaption")
+        caption_position = next(caption_positions, None) if caption is not None else None
+        if caption is not None and caption_position == "top":
+            node.remove(caption)
+            node.insert(0, caption)
+        caption_field = False
+        if caption is not None and meta["numbered"] and meta["decimal"]:
+            # Only replace the prefix text. Keep links, inline math and emphasis intact.
+            match = re.match(r"^(\D*?)(\d+)(?=\s|[:：.]|$)", caption.text or "")
+            if match:
+                expected = counts[kind]
+                if int(match[2]) != expected:
+                    warnings.append(
+                        f"{node.get('id', i)} uses a reset/custom counter; caption stays static."
+                    )
+                else:
+                    caption.text = (
+                        (caption.text or "")[: match.start(2)]
+                        + token
+                        + (caption.text or "")[match.end(2) :]
+                    )
+                    caption_field = True
+        if caption is not None and meta["numbered"] and not caption_field:
+            warnings.append(
+                f"{node.get('id', i)}: caption number kept as source text (custom numbering)."
+            )
+        has_table = bool(node.xpath(".//table"))
+        text_figure = not has_table and not node.xpath(".//img | .//svg")
+        if has_table or text_figure:
+            # Keep Pandoc from wrapping editable tables and text diagrams in
+            # another table just to position their caption.
+            node.tag = "div"
+            if caption is not None:
+                caption.tag = "div"
+                caption.set("custom-style", "Caption")
+        records.append(
+            dict(
+                index=i,
+                start=start,
+                end=end,
+                token=token,
+                wide=wide,
+                label=node.get("id"),
+                bookmark=f"tw_caption_{i:05}",
+                sequence=sequence,
+                number=counts[kind],
+                field=caption_field,
+                kind=kind,
+                placement=meta["placement"],
+                caption_top=caption_position == "top",
+                text_figure=text_figure,
+            )
+        )
+    return records
+
+
+def figure_members(body, records):
+    """Capture block membership before replacing markers with section breaks."""
+    starts = {r["start"]: r for r in records}
+    ends = {r["end"]: r for r in records}
+    active = None
+    for child in body:
+        # Pandoc emits generic lxml bookmark nodes alongside python-docx nodes.
+        # Clark-name iteration works on both, without their different xpath APIs.
+        text = "".join(t.text or "" for t in child.iter(qn("w:t")))
+        if text in starts:
+            active = starts[text]
+            active["start_node"], active["members"] = child, []
+        elif text in ends:
+            if active is not ends[text]:
+                raise ValueError("Figure boundary markers became unbalanced in DOCX.")
+            active["end_node"] = child
+            active = None
+        elif active is not None:
+            active["members"].append(child)
+    if any("end_node" not in r for r in records):
+        raise ValueError("Pandoc lost a figure boundary marker.")
+    for record in records:
+        # Pandoc's DOCX writer puts Figure captions below the body. Restore the
+        # evaluated Typst caption position after the writer has finished.
+        if not record["caption_top"]:
+            continue
+        for node in record["members"]:
+            text = "".join(t.text or "" for t in node.iter(qn("w:t")))
+            style = node.find("w:pPr/w:pStyle", W)
+            if record["token"] in text or (
+                style is not None and style.get(qn("w:val")) == "Caption"
+            ):
+                first = next(
+                    (
+                        n
+                        for n in record["members"]
+                        if n.tag in (qn("w:p"), qn("w:tbl")) and n is not node
+                    ),
+                    None,
+                )
+                if first is not None:
+                    first.addprevious(node)
+                break
+        record["members"].sort(key=lambda n: body.index(n))
+    return {node for r in records if r["wide"] for node in r["members"]}
+
+
+def restore_captions(body, records):
+    book_ids = [int(x.get(qn("w:id"))) for x in body.xpath(".//w:bookmarkStart")]
+    next_id = max(book_ids + [20000]) + 1
+    references = {}
+    for record in records:
+        if not record["field"]:
+            continue
+        found = False
+        for block in record["members"]:
+            for text in block.iter(qn("w:t")):
+                if record["token"] not in (text.text or ""):
+                    continue
+                run = text.getparent()
+                if run.tag != qn("w:r"):
+                    raise ValueError("Caption marker is not in a Word text run.")
+                before, after = text.text.split(record["token"], 1)
+                text.text = before
+                nodes = [
+                    element("w:bookmarkStart", id=next_id, name=record["bookmark"]),
+                    field(f" SEQ {record['sequence']} \\* ARABIC ", record["number"]),
+                    element("w:bookmarkEnd", id=next_id),
+                    text_run(after),
+                ]
+                for offset, node in enumerate(nodes, 1):
+                    run.getparent().insert(run.getparent().index(run) + offset, node)
+                next_id += 1
+                found = True
+                break
+            if found:
+                break
+        if not found:
+            raise ValueError(f"Caption marker lost: {record['token']}")
+        if record["label"]:
+            references["_" + record["label"].replace("-", "_")] = record
+    count = 0
+    for link in list(body.xpath(".//w:hyperlink")):
+        record = references.get(link.get(qn("w:anchor")))
+        if record is None:
+            continue
+        value = "".join(link.xpath(".//w:t/text()"))
+        match = re.search(r"\d+\s*$", value)
+        if not match:
+            continue
+        if value[: match.start()]:
+            link.addprevious(text_run(value[: match.start()]))
+        link.addprevious(field(f" REF {record['bookmark']} \\h ", record["number"]))
+        link.getparent().remove(link)
+        count += 1
+    return count
+
+
+def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, warnings):
+    matching = len(widths) == len(doc.inline_shapes)
+    if not matching:
+        warnings.append(
+            "Generated HTML image count differs from Typst image elements; fitting those images to the current column without source percentage widths."
+        )
+    for index, shape in enumerate(doc.inline_shapes):
+        node = shape._inline
+        cell_widths = []
+        while node.getparent() is not None and node.getparent().tag != qn("w:body"):
+            node = node.getparent()
+            if node.tag == qn("w:tc"):
+                cell_width = node.find("w:tcPr/w:tcW", W)
+                if cell_width is not None and cell_width.get(qn("w:type")) == "dxa":
+                    cell_widths.append(Mm(max(1, int(cell_width.get(qn("w:w"))) * 25.4 / 1440 - 4)))
+        limit = Mm(full_mm if node in wide_nodes else column_mm)
+        if cell_widths:
+            limit = min(limit, *cell_widths)
+        desired = min(limit, shape.width)
+        if matching and widths[index] is not None:
+            source_width = widths[index]
+            absolute = re.fullmatch(r"(-?\d+(?:\.\d+)?)pt", source_width["length"])
+            if absolute:
+                desired = min(limit, int(limit * source_width["ratio"] + Pt(float(absolute[1]))))
+                if desired <= 0:
+                    raise ValueError("Image width must be positive.")
+            else:
+                warnings.append(
+                    "An image width contains font-relative units; its intrinsic size was fitted to the current column."
+                )
+        ratio = min(desired / shape.width, Mm(max_height_mm) / shape.height)
+        if abs(ratio - 1) > 0.00001:
+            shape.height = int(shape.height * ratio)
+            shape.width = int(shape.width * ratio)
+        props = shape._inline.find(qn("wp:docPr"))
+        # Pandoc carries image alt text into title/descr; preserve both attributes.
+        if props is not None and not props.get("descr") and props.get("title"):
+            props.set("descr", props.get("title"))
+
+
+def group_figures(doc, figures, xlxb):
+    figure_nodes = {n for record in figures for n in record["members"]}
+    for record in figures:
+        # Join a table with its caption, but never chain every row of a long table.
+        members = [n for n in record["members"] if n.tag in (qn("w:p"), qn("w:tbl"))]
+        for node in members:
+            if node.tag == qn("w:p"):
+                p = Paragraph(node, doc)
+                p.paragraph_format.keep_with_next = node is not members[-1]
+                if record["text_figure"] or node.xpath(".//w:drawing"):
+                    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                    p.paragraph_format.first_line_indent = Pt(0)
+                    if xlxb:
+                        for r in p.runs:
+                            r.font.size = Pt(7.5)
+            elif node is not members[-1]:
+                for p in node.xpath("./w:tr[last()]//w:p"):
+                    pr = p.find(qn("w:pPr"))
+                    if pr is None:
+                        pr = el("w:pPr")
+                        p.insert(0, pr)
+                    pr.append(el("w:keepNext", val="1"))
+    return figure_nodes

@@ -1,0 +1,266 @@
+"""Compile Typst and recover document information that HTML omits."""
+
+import copy
+import json
+import re
+import subprocess
+from pathlib import Path
+
+from lxml import html
+
+from .model import ConversionError
+
+
+def inspect_source(source, root=None, typst_inputs=None, *, typst):
+    """Use Typst's evaluated elements, including values generated inside macros."""
+    expression = """(
+      figures: query(figure).map(it => (
+        label: if it.has("label") {str(it.label)} else {none},
+        scope: it.scope, placement: repr(it.placement), kind: repr(it.kind),
+        decimal: it.numbering == "1", numbered: it.numbering != none,
+      )),
+      equations: query(math.equation.where(block: true)).map(it => (
+        numbered: it.numbering != none,
+        decimal: it.numbering == "(1)" or it.numbering == "1",
+        parens: it.numbering == "(1)",
+        number: if it.numbering != none {
+          counter(math.equation).at(it.location()).first()
+        } else {none},
+        display: if it.numbering != none {
+          let value = numbering(it.numbering, ..counter(math.equation).at(it.location()))
+          if type(value) == str { value } else { none }
+        } else {none},
+      )),
+      captions: query(figure.caption).map(it => repr(it.position)),
+      images: query(image).map(it => if it.width == auto {none} else {
+        (ratio: it.width.ratio / 100%, length: repr(it.width.length))
+      }),
+      document: query(document).map(it => (
+        title: it.title, author: it.author,
+      )),
+      profiles: query(<tw-docx-profile>).filter(it => it.func() == metadata).map(it => it.value),
+    )"""
+    cmd = [typst, "eval", "--features", "html", "--target", "html", expression, "--in", str(source)]
+    if root:
+        cmd += ["--root", str(root)]
+    for item in typst_inputs or []:
+        cmd += ["--input", item]
+    result = subprocess.run(cmd, capture_output=True, encoding="utf-8")
+    if result.returncode:
+        raise ConversionError(f"Typst structure evaluation failed:\n{result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def typst_warnings(stderr):
+    diagnostics = []
+    for line in stderr.splitlines():
+        match = re.fullmatch(r"(?:(.+):(\d+):(\d+): )?warning: (.+)", line)
+        if not match or match[4].startswith("html export is under active development"):
+            continue
+        diagnostic = dict(message=match[4])
+        if match[1] is not None:
+            diagnostic.update(
+                file=match[1].removeprefix("\\\\?\\"), line=int(match[2]), column=int(match[3])
+            )
+        diagnostics.append(diagnostic)
+    return diagnostics
+
+
+def compile_html(command):
+    """Keep actionable Typst diagnostics in both the terminal and the audit."""
+    result = subprocess.run(
+        [*command, "--diagnostic-format", "short"], capture_output=True, encoding="utf-8"
+    )
+    if result.returncode:
+        raise ConversionError(f"Typst HTML export failed:\n{result.stderr.strip()}")
+    return typst_warnings(result.stderr)
+
+
+def _with_typst_probe(source, root, inputs, command, probe):
+    project = Path(root).resolve() if root else source.parent
+    include = "/" + source.relative_to(project).as_posix()
+    wrapper = probe + "\n#include " + json.dumps(include, ensure_ascii=False) + "\n"
+    for item in inputs:
+        command += ["--input", item]
+    return subprocess.run(
+        [*command, "--root", str(project)], input=wrapper, capture_output=True, encoding="utf-8"
+    )
+
+
+_PAGE_PROBE = """
+#let tw-length(v) = {
+  if type(v) == length { v.to-absolute().pt() }
+  else if type(v) == relative and v.ratio == 0% { v.length.to-absolute().pt() }
+  else if v == auto { "auto" }
+  else { none }
+}
+#let tw-slot(v) = if v == auto { "auto" } else if v == none { "none" } else { "custom" }
+#let tw-running-text(v) = if type(v) == content and v.func() == text { v.text } else { none }
+#let tw-page(it) = context [
+  #metadata((
+    width: tw-length(page.width), height: tw-length(page.height), flipped: page.flipped,
+    margin: if type(page.margin) == dictionary {
+      page.margin.pairs().map(pair => (pair.first(), tw-length(pair.last()))).to-dict()
+    } else { tw-length(page.margin) },
+    columns: page.columns, gutter: tw-length(columns.gutter),
+    numbering: if type(page.numbering) == str or page.numbering == none { page.numbering } else { "custom" },
+    number-align: repr(page.number-align),
+    header: tw-slot(page.header), footer: tw-slot(page.footer),
+    header-text: tw-running-text(page.header), footer-text: tw-running-text(page.footer),
+    background: page.background != none, foreground: page.foreground != none,
+    fill: page.fill not in (auto, none, white), bleed: page.bleed != (:),
+    physical: here().page(), logical: counter(page).get().first(),
+  )) <tw-docx-page-sample>
+  #it
+]
+#show par: tw-page
+#show heading: tw-page
+#show title: tw-page
+#show table: tw-page
+"""
+
+
+def inspect_paged_layout(source, root, inputs, *, typst):
+    """Evaluate style at document elements while Typst lays out the paged target."""
+    result = _with_typst_probe(
+        source,
+        root,
+        inputs,
+        [typst, "eval", "--in", "-", "query(<tw-docx-page-sample>).map(it => it.value)"],
+        _PAGE_PROBE,
+    )
+    if result.returncode:
+        first_error = next(
+            (line.strip() for line in result.stderr.splitlines() if line.startswith("error:")),
+            "Typst paged layout probe failed",
+        )
+        return [], first_error
+    return json.loads(result.stdout), None
+
+
+def recover_html_layout(
+    tree, diagnostics, source, root, inputs, output, columns, *, typst, include_optional=True
+):
+    """Replay a small layout subset and verify that existing HTML is unchanged."""
+    ignored = {f"{name} was ignored during HTML export" for name in ("pagebreak", "colbreak")}
+    try_grids = include_optional and any(
+        d["message"].startswith("grid was ignored") for d in diagnostics
+    )
+    try_alignment = include_optional and any(
+        d["message"].startswith("align was ignored") for d in diagnostics
+    )
+    if try_grids:
+        ignored.add("grid was ignored during HTML export")
+    if try_alignment:
+        ignored.add("align was ignored during HTML export")
+    counts = dict(page=0, column=0, grid=0, alignment=0)
+    if not any(d["message"] in ignored for d in diagnostics):
+        return tree, counts, None
+
+    def rejected(reason):
+        if try_grids or try_alignment:
+            fallback, recovered, other = recover_html_layout(
+                tree,
+                diagnostics,
+                source,
+                root,
+                inputs,
+                output,
+                columns,
+                typst=typst,
+                include_optional=False,
+            )
+            return fallback, recovered, f"{reason} {other}" if other else reason
+        return tree, counts, reason
+
+    probe = """#show pagebreak: it => if not it.weak and it.to == none {
+  html.elem("div", attrs: ("data-tw-auto-break": "page"))[]
+} else { it }
+#show colbreak: it => if not it.weak {
+  html.elem("div", attrs: ("data-tw-auto-break": "column"))[]
+} else { it }"""
+    if try_grids:
+        probe += """
+#show grid: it => {
+  let n = it.columns.len()
+  let cells = it.children
+  let suitable = (
+    n > 0 and it.columns.all(x => x == auto) and cells.len() > 0 and
+    calc.rem(cells.len(), n) == 0 and cells.all(c => {
+      let fields = c.fields()
+      (c.func() == grid.cell and fields.at("x", default: auto) == auto and
+        fields.at("y", default: auto) == auto and fields.at("colspan", default: 1) == 1 and
+        fields.at("rowspan", default: 1) == 1 and c.body.func() == text)
+    })
+  )
+  if suitable {
+    html.elem("div", attrs: ("data-tw-auto-break": "grid"),
+      html.elem("table", html.elem("tbody",
+        cells.chunks(n).map(row =>
+          html.elem("tr", row.map(c => html.elem("td", c.body)).sum())
+        ).sum()
+      ))
+    )
+  } else { it }
+}"""
+    if try_alignment:
+        probe += """
+#let tw-inline(c) = {
+  if c.func() == text or repr(c.func()) in ("space", "linebreak") { true }
+  else if c.func() in (strong, emph) { tw-inline(c.body) }
+  else if repr(c.func()) == "sequence" { c.children.all(tw-inline) }
+  else { false }
+}
+#show align: it => {
+  let direction = repr(it.alignment)
+  if direction in ("left", "center", "right") and tw-inline(it.body) {
+    html.elem("div", attrs: ("data-tw-auto-break": direction), it.body)
+  } else { it }
+}"""
+    command = [
+        typst,
+        "compile",
+        "--features",
+        "html",
+        "--diagnostic-format",
+        "short",
+        "-",
+        str(output),
+    ]
+    result = _with_typst_probe(source, root, inputs, command, probe)
+    if result.returncode:
+        error = next(
+            (
+                line.split("error: ", 1)[1]
+                for line in result.stderr.splitlines()
+                if "error: " in line
+            ),
+            "",
+        )
+        return rejected(f"HTML layout replay failed: {error or 'no diagnostic available'}.")
+    candidate = html.fromstring(output.read_bytes())
+    stripped = copy.deepcopy(candidate)
+    marks = stripped.xpath("//*[@data-tw-auto-break]")
+    if not marks:
+        return tree, counts, None
+    if any(mark.getparent().tag != "body" for mark in marks):
+        return rejected("Layout markers inside a block cannot be mapped safely.")
+    for mark in marks:
+        mark.drop_tree()
+    if html.tostring(stripped) != html.tostring(tree):
+        return rejected("Layout replay changed unrelated HTML content.")
+    for mark in candidate.xpath("//*[@data-tw-auto-break]"):
+        kind = mark.attrib.pop("data-tw-auto-break")
+        if kind in ("left", "center", "right"):
+            counts["alignment"] += 1
+            mark.set("data-tw", kind)
+        elif kind == "grid":
+            counts["grid"] += 1
+        else:
+            counts[kind] += 1
+            mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")
+    remaining = [d for d in typst_warnings(result.stderr) if d["message"] in ignored]
+    for d in diagnostics:
+        if d["message"] in ignored and d not in remaining:
+            d["status"] = "mapped"
+    return candidate, counts, None

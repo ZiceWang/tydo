@@ -1,0 +1,128 @@
+"""Normalize Typst HTML before handing it to Pandoc."""
+
+import copy
+
+from lxml import html
+
+
+def prepare_standard_blocks(tree, general):
+    """Translate semantics that Pandoc's HTML reader would otherwise flatten."""
+    for node in tree.xpath('//span[@style="text-decoration: underline"]'):
+        node.tag = "u"
+        node.attrib.pop("style")
+    for node in tree.xpath("//mark"):
+        node.tag = "span"
+        node.set("custom-style", "Typst Highlight")
+    for entries in tree.xpath('//section[@role="doc-bibliography"]/ul'):
+        for entry in list(entries.findall("li")):
+            entry.tag = "div"
+            entry.set("custom-style", "Bibliography")
+            entries.addprevious(entry)
+        entries.drop_tree()
+    if not general:
+        return
+    for node in tree.xpath("//h1[not(ancestor::nav)]"):
+        node.tag = "div"
+        node.set("custom-style", "Title")
+    for nav in tree.xpath('//nav[@role="doc-toc"]'):
+        for heading in nav.xpath("./h2"):
+            heading.tag = "div"
+            heading.set("custom-style", "TOC Heading")
+        for outline in nav.xpath("./ol | ./ul"):
+            for item in outline.xpath(".//li"):
+                link = item.find("a")
+                if link is None:
+                    link = item.find("div/a")
+                if link is None:
+                    continue
+                depth = sum(a.tag == "li" for a in item.iterancestors()) + 1
+                entry = html.Element("div", {"custom-style": f"TOC {min(depth, 9)}"})
+                entry.append(copy.deepcopy(link))
+                outline.addprevious(entry)
+            outline.drop_tree()
+
+
+def prepare_footnotes(tree):
+    # Typst marks the surrounding superscript; Pandoc recognizes the anchor role.
+    for wrapper in tree.xpath('//sup[@role="doc-noteref"]'):
+        wrapper.tag = "span"
+        wrapper.attrib.pop("role", None)
+        for anchor in wrapper.xpath("./a"):
+            anchor.set("role", "doc-noteref")
+    # Native Word footnotes supply their own reference mark, so omit HTML backlinks.
+    for backlink in tree.xpath('//*[@role="doc-endnotes"]//*[@role="doc-backlink"]'):
+        backlink.drop_tree()
+
+
+def prepare_semantic_blocks(tree):
+    """Turn data-tw HTML hints into marker paragraphs that survive Pandoc."""
+    sections, blocks, flow_breaks = [], [], {}
+    journal = None
+    for node in tree.xpath("//*[@data-tw-journal]"):
+        journal = {child.get("class"): child.text_content().strip() for child in node}
+        journal.update(
+            first_page=int(node.get("data-tw-journal")),
+            year=node.get("data-year"),
+            volume=node.get("data-volume"),
+            issue=node.get("data-issue"),
+        )
+        node.drop_tree()
+    sec_i = blk_i = brk_i = 0
+    for node in list(tree.xpath("//*[@data-tw]")):
+        role = (node.get("data-tw") or "").strip()
+        if not role:
+            continue
+        if role in ("page-break", "column-break"):
+            brk_i += 1
+            token = f"TWPAGEBREAK{brk_i:05}"
+            p = html.Element("p")
+            p.text = token
+            node.addprevious(p)
+            node.getparent().remove(node)
+            flow_breaks[token] = role.removesuffix("-break")
+        elif role in ("single-page", "single-section", "cover-page", "contributions-page"):
+            sec_i += 1
+            start, end = f"TWSECSTART{sec_i:05}", f"TWSECEND{sec_i:05}"
+            before, after = html.Element("p"), html.Element("p")
+            before.text, after.text = start, end
+            node.addprevious(before)
+            node.addnext(after)
+            sections.append(
+                dict(
+                    index=sec_i,
+                    start=start,
+                    end=end,
+                    role=role,
+                    mode="continuous" if role == "single-section" else "page",
+                )
+            )
+        else:
+            blk_i += 1
+            start, end = f"TWBLKSTART{blk_i:05}", f"TWBLKEND{blk_i:05}"
+            before, after = html.Element("p"), html.Element("p")
+            before.text, after.text = start, end
+            node.addprevious(before)
+            node.addnext(after)
+            blocks.append(dict(index=blk_i, start=start, end=end, role=role))
+    return dict(sections=sections, blocks=blocks, flow_breaks=flow_breaks, journal=journal)
+
+
+def normalize_bookmarks(tree):
+    identifiers = [node.get("id").replace("-", "_") for node in tree.xpath("//*[@id]")]
+    if len(set(identifiers)) != len(identifiers):
+        raise ValueError(
+            "Duplicate HTML IDs after bookmark normalization; rename conflicting labels"
+        )
+    for node in tree.xpath("//*[@id]"):
+        node.set("id", node.get("id").replace("-", "_"))
+    for node in tree.xpath('//a[starts-with(@href,"#")]'):
+        node.set("href", node.get("href").replace("-", "_"))
+    # A linked citation can also be a backlink target; preserve both roles.
+    for node in tree.xpath("//a[@id]"):
+        ident = node.attrib.pop("id")
+        wrapper = html.Element("span", id=ident)
+        node.addprevious(wrapper)
+        wrapper.append(node)
+    # The source title is already a body paragraph; prevent a duplicate metadata title.
+    for title in tree.xpath("//head/title"):
+        title.getparent().remove(title)
