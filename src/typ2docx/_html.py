@@ -4,9 +4,17 @@ import copy
 
 from lxml import html
 
+_CHINESE_SCRIPTS = {"CN": "Hans", "SG": "Hans", "TW": "Hant", "HK": "Hant", "MO": "Hant"}
+
 
 def prepare_standard_blocks(tree, general):
     """Translate semantics that Pandoc's HTML reader would otherwise flatten."""
+    language = tree.get("lang", "").split("-")
+    if len(language) == 2 and language[0].lower() == "zh":
+        region = language[1].upper()
+        if script := _CHINESE_SCRIPTS.get(region):
+            # Pandoc's Chinese dictionaries are keyed by script. Keep the source region.
+            tree.set("lang", f"zh-{script}-{region}")
     for node in tree.xpath('//span[@style="text-decoration: underline"]'):
         node.tag = "u"
         node.attrib.pop("style")

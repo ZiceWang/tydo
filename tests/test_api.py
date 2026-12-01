@@ -36,3 +36,21 @@ def test_strict_api_returns_losses_without_replacing_output(tmp_path):
     [item] = error.value.audit["typst_diagnostics"]
     assert item["line"] == 2 and item["status"] == "unmapped"
     assert output.read_bytes() == b"the existing document"
+
+
+@pytest.mark.parametrize(("region", "script"), [("cn", "Hans"), ("tw", "Hant")])
+def test_chinese_region_selects_pandoc_translation_dictionary(tmp_path, region, script):
+    source = tmp_path / "chinese.typ"
+    source.write_text(
+        f'#set text(lang: "zh", region: "{region}")\n'
+        "#figure(table(columns: 1, [数值]), caption: [一个可编辑的表格]) <values>\n"
+        "参见 @values。\n",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["caption_REF"] == result.audit["table_SEQ"] == 1
+    with ZipFile(result.output) as package:
+        assert f'w:eastAsia="zh-{script}-{region.upper()}"'.encode() in package.read(
+            "word/styles.xml"
+        )
+        assert "一个可编辑的表格".encode() in package.read("word/document.xml")
