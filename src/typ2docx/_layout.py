@@ -1,6 +1,13 @@
 """Map Typst page properties to the supported Word geometry."""
 
 
+def _relative_points(value, reference):
+    if isinstance(value, list):
+        ratio, points = value
+        return ratio * reference + points
+    return value
+
+
 def describe_page_layout(samples, error):
     """Resolve the supported uniform page layout, with point units for Word mapping."""
     result = {
@@ -50,6 +57,7 @@ def describe_page_layout(samples, error):
         )
         if value == "auto":
             value = auto_margin
+        value = _relative_points(value, width if axis == "x" else height)
         if not isinstance(value, (int, float)) or value < 0:
             issues.append(
                 dict(
@@ -67,7 +75,9 @@ def describe_page_layout(samples, error):
             )
         )
         margins = dict.fromkeys(margins, auto_margin)
-    columns, gutter = first["columns"], first["gutter"]
+    text_width = width - margins["left"] - margins["right"]
+    columns = first["columns"]
+    gutter = _relative_points(first["gutter"], text_width)
     if columns not in range(1, 5):
         issues.append(
             dict(
@@ -78,19 +88,14 @@ def describe_page_layout(samples, error):
         columns = 1
     if columns == 1:
         gutter = 0
-    elif (
-        not isinstance(gutter, (int, float))
-        or not 0 <= gutter * (columns - 1) < width - margins["left"] - margins["right"]
-    ):
+    elif not isinstance(gutter, (int, float)) or not 0 <= gutter * (columns - 1) < text_width:
         issues.append(
             dict(
                 feature="column-gap",
                 reason="Column gap was not resolved. Used a fallback capped at 7 mm.",
             )
         )
-        gutter = min(
-            7 * 72 / 25.4, (width - margins["left"] - margins["right"]) / (2 * (columns - 1))
-        )
+        gutter = min(7 * 72 / 25.4, text_width / (2 * (columns - 1)))
     result["page_setup"] = dict(
         width=width, height=height, margins=margins, columns=columns, gutter=gutter
     )

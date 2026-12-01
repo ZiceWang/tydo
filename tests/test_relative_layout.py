@@ -1,0 +1,40 @@
+from zipfile import ZipFile
+
+import pytest
+from lxml import etree
+
+from typ2docx import ConversionOptions, convert
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected_width", "expected_height", "expected_gap"),
+    [
+        ("", 200, 300, 6.4),
+        ("flipped: true,", 300, 200, 27),
+    ],
+)
+def test_relative_page_settings_follow_the_physical_text_area(
+    tmp_path, settings, expected_width, expected_height, expected_gap
+):
+    source = tmp_path / "relative.typ"
+    gutter = "#set columns(gutter: 10% + 3pt)\n" if settings else ""
+    source.write_text(
+        f"#set page(width: 200pt, height: 300pt, columns: 2, {settings} "
+        f"margin: (x: 10%, y: 10%))\n{gutter}"
+        "= Two columns\nFirst column.\n#colbreak()\nSecond column.\n",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert not result.audit["layout"]["issues"]
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    [section] = document.iterfind(f".//{W}sectPr")
+    size = section.find(f"{W}pgSz")
+    assert int(size.get(f"{W}w")) == expected_width * 20
+    assert int(size.get(f"{W}h")) == expected_height * 20
+    margins = section.find(f"{W}pgMar")
+    assert int(margins.get(f"{W}left")) == int(margins.get(f"{W}right")) == expected_width * 2
+    assert int(margins.get(f"{W}top")) == int(margins.get(f"{W}bottom")) == expected_height * 2
+    assert int(section.find(f"{W}cols").get(f"{W}space")) == round(expected_gap * 20)

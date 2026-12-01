@@ -92,7 +92,10 @@ def _with_typst_probe(source, root, inputs, command, probe):
 _PAGE_PROBE = """
 #let tw-length(v) = {
   if type(v) == length { v.to-absolute().pt() }
-  else if type(v) == relative and v.ratio == 0% { v.length.to-absolute().pt() }
+  else if type(v) == relative {
+    if v.ratio == 0% { v.length.to-absolute().pt() }
+    else { (v.ratio / 100%, v.length.to-absolute().pt()) }
+  }
   else if v == auto { "auto" }
   else { none }
 }
