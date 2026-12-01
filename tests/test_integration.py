@@ -455,7 +455,7 @@ def test_edge_stress_fixture(tmp_path):
         stress_src, work / "edge.docx", "--typst-input", "mode=edge", "--typst-input", "rows=12"
     )
     assert edge_report["columns"] == ["4", "1", "4", "1", "4"]
-    assert edge_report["layout"]["recovered_grids"] == 2
+    assert edge_report["layout"]["recovered_grids"] == 3
     assert edge_report["layout"]["recovered_alignments"] == 1
     assert edge.xpath(
         '//w:p[contains(., "Right-aligned stress paragraph.")]/w:pPr/w:jc[@w:val="right"]',
@@ -469,6 +469,12 @@ def test_edge_stress_fixture(tmp_path):
     assert abs(second - 3 * first) <= 3
     assert weighted.xpath('.//w:r[w:t="bold label"]/w:rPr/w:b', namespaces=NS)
     assert weighted.xpath('.//w:r[w:t="Value"]/w:rPr/w:i', namespaces=NS)
+    captioned = edge.xpath('//w:tbl[.//w:t="Figure grid label"]', namespaces=NS)[0]
+    assert captioned.xpath("./w:tblGrid/w:gridCol/@w:w", namespaces=NS) == [str(first), str(second)]
+    assert edge_report["table_SEQ"] == 2
+    assert edge.xpath(
+        '//w:p[contains(., "captioned grid")]/w:fldSimple[contains(@w:instr, "REF")]', namespaces=NS
+    )
     lost = [d for d in edge_report["typst_diagnostics"] if d["status"] == "unmapped"]
     assert sum(d["message"].startswith("pagebreak") for d in lost) == 2
     assert sum(d["message"].startswith("grid") for d in lost) == 1

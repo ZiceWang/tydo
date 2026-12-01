@@ -149,6 +149,15 @@ def inspect_paged_layout(source, root, inputs, *, typst):
     return json.loads(result.stdout), None
 
 
+def _has_supported_marker_parent(mark):
+    parent = mark.getparent()
+    return parent.tag == "body" or (
+        mark.get("data-tw-auto-break") == "grid"
+        and parent.tag == "figure"
+        and parent.getparent().tag == "body"
+    )
+
+
 def recover_html_layout(
     tree,
     diagnostics,
@@ -284,7 +293,7 @@ def recover_html_layout(
     drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
     if not marks and not drawing_marks:
         return tree, counts, None
-    if any(mark.getparent().tag != "body" for mark in marks):
+    if any(not _has_supported_marker_parent(mark) for mark in marks):
         return rejected("Layout markers inside a block cannot be mapped safely.")
     for mark in marks:
         mark.drop_tree()
