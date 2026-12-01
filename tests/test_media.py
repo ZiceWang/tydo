@@ -75,6 +75,7 @@ def test_composed_function_drawings_are_kept_as_whole_figures(tmp_path):
     assert result.audit["figure_SEQ"] == result.audit["caption_REF"] == 3
     assert result.audit["media"]["svg_fallbacks"] == 4
     assert result.summary["data_tables"] == 0
+    assert any(item["message"].startswith("align ") for item in result.audit["typst_diagnostics"])
     assert all(item["status"] == "mapped" for item in result.audit["typst_diagnostics"])
 
 

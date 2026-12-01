@@ -6,7 +6,8 @@ from lxml import html
 
 PRIMITIVES = ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
 COMPOSITIONS = ("stack", "rotate", "scale", "move", "skew")
-DRAWING_ELEMENTS = (*PRIMITIVES, *COMPOSITIONS, "place")
+CANVAS_TRIGGERS = ("place", "align")
+DRAWING_ELEMENTS = (*PRIMITIVES, *COMPOSITIONS, *CANVAS_TRIGGERS)
 DRAWING_XPATH = "//*[@data-tw-drawing]"
 
 _PICTURE_RULE = """
@@ -21,12 +22,12 @@ _COMPOSITION_RULES = """
   let primitive = kind in ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
   let decoration = kind in (
     "stack", "rotate", "scale", "move", "skew", "block", "box", "pad",
-    "place", "align", "sequence", "text", "space", "linebreak", "strong", "emph", "h", "v",
+    "place", "align", "sequence", "styled", "text", "space", "linebreak", "strong", "emph", "h", "v",
   )
   if not (primitive or decoration) { return (valid: false, paints: false, placed: false) }
   let fields = node.fields()
   let children = fields.at("children", default: ())
-  let body = fields.at("body", default: none)
+  let body = fields.at(if kind == "styled" { "child" } else { "body" }, default: none)
   if type(body) == content { children.push(body) }
   let details = children.filter(it => type(it) == content).map(tw-drawing-info)
   (
@@ -64,11 +65,12 @@ _CANVAS_RULE = """
 
 def drawing_rules(names):
     rules = [_PICTURE_RULE]
-    if any(name in COMPOSITIONS or name == "place" for name in names):
+    canvas = any(name in CANVAS_TRIGGERS for name in names)
+    if canvas or any(name in COMPOSITIONS for name in names):
         rules.append(_COMPOSITION_RULES)
     rules.extend(f"#show {name}: tw-picture" for name in names if name in PRIMITIVES)
     rules.extend(f"#show {name}: tw-composition" for name in names if name in COMPOSITIONS)
-    if "place" in names:
+    if canvas:
         rules.append(_CANVAS_RULE)
     return "\n".join(rules) + "\n"
 

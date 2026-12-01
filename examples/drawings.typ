@@ -9,8 +9,13 @@
   node([Output], yellow),
 )
 #let canvas() = block(width: 75mm, height: 20mm)[
-  #place(top + left, dx: 3mm, dy: 3mm, node([First], aqua))
-  #place(top + left, dx: 40mm, dy: 4mm, circle(radius: 5mm, fill: red))
+  #align(top)[
+    #place(top + left, dx: 3mm, dy: 3mm, node([
+      #set text(weight: "bold")
+      First
+    ], aqua))
+    #place(top + left, dx: 40mm, dy: 4mm, circle(radius: 5mm, fill: red))
+  ]
 ]
 
 = Composed drawings
