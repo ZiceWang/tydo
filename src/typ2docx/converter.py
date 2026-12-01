@@ -18,7 +18,7 @@ from ._package import build_report, save_stable_docx
 from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
 from ._source import compile_html, inspect_source
-from ._svg_html import include_svg_widths, parse_typst_html
+from ._svg_html import image_widths, parse_typst_html
 from ._tables import format_tables
 from ._toolchain import resolve_tool
 from .model import (
@@ -39,6 +39,7 @@ class PreparedDocument:
     figures: list[dict[str, Any]]
     semantic: dict[str, Any]
     source_info: dict[str, Any]
+    picture_widths: list[str | None]
     numbering: dict
     equation_markers: dict
     equation_parens: dict
@@ -74,7 +75,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         tree, source_info["equations"], warnings
     )
     _html.normalize_bookmarks(tree)
-    source_info["images"] = include_svg_widths(tree, source_info["images"])
+    picture_widths = image_widths(tree)
     clean = directory / "normalized.html"
     clean.write_bytes(html.tostring(tree, encoding="utf-8", method="html"))
     intermediate = directory / "pandoc.docx"
@@ -116,6 +117,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         figures,
         semantic,
         source_info,
+        picture_widths,
         {"_" + key: value for key, value in numbering.items()},
         markers,
         {"_" + key: value for key, value in parens.items()},
@@ -187,7 +189,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         column_mm,
         full_mm,
         max(1, geometry["height"] - margins["top"] - margins["bottom"] - 25),
-        prepared.source_info["images"],
+        prepared.picture_widths,
         prepared.warnings,
     )
     figure_nodes = _figures.group_figures(doc, figures, xlxb)

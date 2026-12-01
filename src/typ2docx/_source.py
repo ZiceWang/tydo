@@ -40,9 +40,6 @@ def inspect_source(source, root=None, typst_inputs=None, *, typst):
         } else {none},
       )),
       captions: query(figure.caption).map(it => repr(it.position)),
-      images: query(image).map(it => if it.width == auto {none} else {
-        (ratio: it.width.ratio / 100%, length: repr(it.width.length))
-      }),
       document: query(document).map(it => (
         title: it.title, author: it.author,
       )),

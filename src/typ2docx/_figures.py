@@ -195,11 +195,23 @@ def restore_captions(body, records):
     return count
 
 
+def _css_image_width(value):
+    number = r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)"
+    if match := re.fullmatch(rf"({number})pt", value):
+        return 0, float(match[1])
+    if match := re.fullmatch(rf"({number})%", value):
+        return float(match[1]) / 100, 0
+    if match := re.fullmatch(rf"calc\(\s*({number})%\s*([+-])\s*({number})pt\s*\)", value):
+        points = float(match[3])
+        return float(match[1]) / 100, points if match[2] == "+" else -points
+    return None
+
+
 def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, warnings):
     matching = len(widths) == len(doc.inline_shapes)
     if not matching:
         warnings.append(
-            "Generated HTML image count differs from Typst image elements; fitting those images to the current column without source percentage widths."
+            "The Word picture count differs from the HTML image count; fitted pictures to the current column without CSS widths."
         )
     for index, shape in enumerate(doc.inline_shapes):
         node = shape._inline
@@ -214,21 +226,20 @@ def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, war
         if cell_widths:
             limit = min(limit, *cell_widths)
         desired = min(limit, shape.width)
-        if matching and widths[index] is not None:
-            source_width = widths[index]
-            absolute = re.fullmatch(r"(-?\d+(?:\.\d+)?)pt", source_width["length"])
-            if absolute:
-                desired = min(limit, int(limit * source_width["ratio"] + Pt(float(absolute[1]))))
+        if matching and widths[index] not in (None, "auto"):
+            if css_width := _css_image_width(widths[index]):
+                fraction, points = css_width
+                desired = min(limit, round(limit * fraction + Pt(points)))
                 if desired <= 0:
                     raise ValueError("Image width must be positive.")
             else:
                 warnings.append(
-                    "An image width contains font-relative units; its intrinsic size was fitted to the current column."
+                    f"Image width {widths[index]!r} could not be resolved; fitted its intrinsic size to the current column."
                 )
         ratio = min(desired / shape.width, Mm(max_height_mm) / shape.height)
         if abs(ratio - 1) > 0.00001:
-            shape.height = int(shape.height * ratio)
-            shape.width = int(shape.width * ratio)
+            shape.height = round(shape.height * ratio)
+            shape.width = round(shape.width * ratio)
         props = shape._inline.find(qn("wp:docPr"))
         # Pandoc carries image alt text into title/descr; preserve both attributes.
         if props is not None and not props.get("descr") and props.get("title"):

@@ -1,5 +1,6 @@
 """Preserve case-sensitive inline SVG while normalizing Typst HTML."""
 
+import re
 from base64 import b64encode
 from html import escape
 from html.parser import HTMLParser
@@ -70,12 +71,13 @@ def parse_typst_html(data: bytes):
     return html.fromstring("".join(pieces).encode("utf-8"))
 
 
-def include_svg_widths(tree, typst_widths):
-    """Insert intrinsic-width entries for frames that Typst did not count as images."""
-    images = tree.xpath("//body//img")
-    if not any("data-tw-inline-svg" in image.attrib for image in images):
-        return typst_widths
-    if sum("data-tw-inline-svg" not in image.attrib for image in images) != len(typst_widths):
-        return typst_widths
-    widths = iter(typst_widths)
-    return [None if "data-tw-inline-svg" in image.attrib else next(widths) for image in images]
+_CSS_WIDTH = re.compile(r"(?:^|;)\s*width\s*:\s*([^;]+)", re.I)
+
+
+def image_widths(tree):
+    """Read Typst's evaluated image CSS in the order fed to Pandoc."""
+    widths = []
+    for image in tree.xpath("//body//img"):
+        declarations = _CSS_WIDTH.findall(image.get("style", ""))
+        widths.append(declarations[-1].strip() if declarations else None)
+    return widths

@@ -122,3 +122,30 @@ See @axis. Editable body equation: $x+y$.
         document = etree.fromstring(package.read("word/document.xml"))
         [body_math] = document.xpath('//*[local-name()="oMath"]')
         assert "x+y" in "".join(body_math.itertext())
+
+
+def test_typst_and_html_images_keep_their_own_evaluated_widths(tmp_path):
+    picture = Path(__file__).resolve().parents[1] / "examples" / "risk-curve.png"
+    (tmp_path / "asset.png").write_bytes(picture.read_bytes())
+    source = tmp_path / "images.typ"
+    source.write_text(
+        """#set page(width: 200pt, height: 350pt, margin: 20pt)
+= Images
+#image("asset.png", alt: "Typst image", width: 25% + 3pt)
+
+#context if target() == "html" {
+  html.elem("img", attrs: (src: "asset.png", alt: "HTML image", style: "width: calc(50% - 5pt)"))
+}
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        widths = {
+            picture.xpath('./*[local-name()="docPr"]/@descr')[0]: int(
+                picture.xpath('./*[local-name()="extent"]/@cx')[0]
+            )
+            for picture in document.xpath('//*[local-name()="inline"]')
+        }
+        assert widths == {"Typst image": 43 * 12700, "HTML image": 75 * 12700}
