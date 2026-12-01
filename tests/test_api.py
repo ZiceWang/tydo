@@ -54,3 +54,34 @@ def test_chinese_region_selects_pandoc_translation_dictionary(tmp_path, region, 
             "word/styles.xml"
         )
         assert "一个可编辑的表格".encode() in package.read("word/document.xml")
+
+
+def test_unmappable_grid_placement_does_not_discard_other_recovered_content(tmp_path):
+    source = tmp_path / "mixed.typ"
+    source.write_text(
+        """#let cells(label) = grid(columns: 2, label, [Second cell])
+#cells[Editable top-level grid]
+
+#table(columns: 1, [#cells[Nested grid omitted]])
+
+A #circle(radius: 2mm, fill: green) mark outside.
+""",
+        encoding="utf-8",
+    )
+    result = convert(source)
+    layout = result.audit["layout"]
+    assert layout["recovered_grids"] == layout["recovered_drawings"] == 1
+    assert layout["issues"] == [
+        dict(
+            feature="html-layout",
+            reason="Layout replay skipped unsupported placements: grid inside <td>.",
+        )
+    ]
+    assert {d["message"].split()[0]: d["status"] for d in result.audit["typst_diagnostics"]} == {
+        "grid": "unmapped",
+        "circle": "mapped",
+    }
+    with ZipFile(result.output) as package:
+        document = package.read("word/document.xml")
+        assert b"Editable top-level grid" in document and b"<w:drawing>" in document
+        assert b"Nested grid omitted" not in document

@@ -288,13 +288,25 @@ def recover_html_layout(
         )
         return rejected(f"HTML layout replay failed: {error or 'no diagnostic available'}.")
     candidate = parse_typst_html(output.read_bytes())
+    unsupported = set()
+    for mark in candidate.xpath("//*[@data-tw-auto-break]"):
+        if _has_supported_marker_parent(mark):
+            continue
+        kind = mark.get("data-tw-auto-break")
+        feature = {
+            "left": "align",
+            "center": "align",
+            "right": "align",
+            "page": "pagebreak",
+            "column": "colbreak",
+        }.get(kind, kind)
+        unsupported.add((feature, mark.getparent().tag))
+        mark.drop_tree()
     stripped = copy.deepcopy(candidate)
     marks = stripped.xpath("//*[@data-tw-auto-break]")
     drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
-    if not marks and not drawing_marks:
+    if not marks and not drawing_marks and not unsupported:
         return tree, counts, None
-    if any(not _has_supported_marker_parent(mark) for mark in marks):
-        return rejected("Layout markers inside a block cannot be mapped safely.")
     for mark in marks:
         mark.drop_tree()
     if drawing_marks:
@@ -316,8 +328,17 @@ def recover_html_layout(
     counts["drawing"] = len(drawing_marks)
     if drawing_marks:
         unwrap_drawing_images(candidate)
+    # Typst can issue one warning for several calls to the same custom function.
+    # Keep the warnings for any feature whose discarded marker could match one.
+    mapped_messages = ignored - {
+        f"{feature} was ignored during HTML export" for feature, _ in unsupported
+    }
     remaining = [d for d in typst_warnings(result.stderr) if d["message"] in ignored]
     for d in diagnostics:
-        if d["message"] in ignored and d not in remaining:
+        if d["message"] in mapped_messages and d not in remaining:
             d["status"] = "mapped"
-    return candidate, counts, None
+    issue = None
+    if unsupported:
+        placements = ", ".join(f"{feature} inside <{tag}>" for feature, tag in sorted(unsupported))
+        issue = f"Layout replay skipped unsupported placements: {placements}."
+    return candidate, counts, issue
