@@ -18,6 +18,7 @@ from ._package import build_report, save_stable_docx
 from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
 from ._source import compile_html, inspect_source
+from ._svg_html import include_svg_widths, parse_typst_html
 from ._tables import format_tables
 from ._toolchain import resolve_tool
 from .model import (
@@ -57,7 +58,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         command += ["--input", item]
     typst_diagnostics = compile_html(command)
     source_info = inspect_source(source, cfg.root, cfg.typst_input, typst=cfg.typst)
-    tree = html.fromstring(raw.read_bytes())
+    tree = parse_typst_html(raw.read_bytes())
     tree, layout, full_mm, column_mm = resolve_layout(
         source, cfg, source_info, tree, typst_diagnostics, directory
     )
@@ -73,6 +74,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         tree, source_info["equations"], warnings
     )
     _html.normalize_bookmarks(tree)
+    source_info["images"] = include_svg_widths(tree, source_info["images"])
     clean = directory / "normalized.html"
     clean.write_bytes(html.tostring(tree, encoding="utf-8", method="html"))
     intermediate = directory / "pandoc.docx"

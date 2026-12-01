@@ -1,5 +1,6 @@
 """Resolve the Word profile and build the HTML bridge."""
 
+from ._drawings import PRIMITIVES
 from ._layout import describe_page_layout
 from ._source import inspect_paged_layout, recover_html_layout
 from .model import ConfigurationError
@@ -46,13 +47,27 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
             page_number=None,
             issues=[],
         )
-        recovered = dict(page=0, column=0, grid=0, alignment=0)
+        recovered = dict(page=0, column=0, grid=0, alignment=0, drawing=0)
+        if any(item["message"].split(" ", 1)[0] in PRIMITIVES for item in typst_diagnostics):
+            tree, recovered, replay_issue = recover_html_layout(
+                tree,
+                typst_diagnostics,
+                source,
+                cfg.root,
+                cfg.typst_input,
+                temporary / "layout.html",
+                cfg.columns or 2,
+                typst=cfg.typst,
+            )
+            if replay_issue:
+                layout["issues"].append(dict(feature="html-layout", reason=replay_issue))
     layout.update(
         profile=cfg.style,
         recovered_page_breaks=recovered["page"],
         recovered_column_breaks=recovered["column"],
         recovered_grids=recovered["grid"],
         recovered_alignments=recovered["alignment"],
+        recovered_drawings=recovered["drawing"],
         pagination="Word reflows text; Typst line breaks and automatic page placement are not copied.",
     )
     if general:
@@ -73,6 +88,10 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
             layout["approximations"].append(
                 "Simple grids use Word tables; Typst cell geometry and decoration are not copied."
             )
+    if recovered["drawing"]:
+        layout.setdefault("approximations", []).append(
+            "Typst drawings are vector pictures with PNG fallbacks; their contents are not Word shapes."
+        )
 
     setup = layout["page_setup"]
     to_mm = 25.4 / 72

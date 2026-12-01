@@ -8,6 +8,8 @@ from pathlib import Path
 
 from lxml import html
 
+from ._drawings import DRAWING_XPATH, PRIMITIVES, drawing_replay_matches, drawing_rules
+from ._svg_html import parse_typst_html
 from .model import ConversionError
 
 
@@ -139,7 +141,17 @@ def inspect_paged_layout(source, root, inputs, *, typst):
 
 
 def recover_html_layout(
-    tree, diagnostics, source, root, inputs, output, columns, *, typst, include_optional=True
+    tree,
+    diagnostics,
+    source,
+    root,
+    inputs,
+    output,
+    columns,
+    *,
+    typst,
+    include_optional=True,
+    include_drawings=True,
 ):
     """Replay a small layout subset and verify that existing HTML is unchanged."""
     ignored = {f"{name} was ignored during HTML export" for name in ("pagebreak", "colbreak")}
@@ -153,12 +165,19 @@ def recover_html_layout(
         ignored.add("grid was ignored during HTML export")
     if try_alignment:
         ignored.add("align was ignored during HTML export")
-    counts = dict(page=0, column=0, grid=0, alignment=0)
+    drawings = [
+        name
+        for name in PRIMITIVES
+        if include_drawings
+        and any(d["message"] == f"{name} was ignored during HTML export" for d in diagnostics)
+    ]
+    ignored.update(f"{name} was ignored during HTML export" for name in drawings)
+    counts = dict(page=0, column=0, grid=0, alignment=0, drawing=0)
     if not any(d["message"] in ignored for d in diagnostics):
         return tree, counts, None
 
     def rejected(reason):
-        if try_grids or try_alignment:
+        if drawings or try_grids or try_alignment:
             fallback, recovered, other = recover_html_layout(
                 tree,
                 diagnostics,
@@ -168,7 +187,8 @@ def recover_html_layout(
                 output,
                 columns,
                 typst=typst,
-                include_optional=False,
+                include_optional=include_optional if drawings else False,
+                include_drawings=False,
             )
             return fallback, recovered, f"{reason} {other}" if other else reason
         return tree, counts, reason
@@ -217,6 +237,8 @@ def recover_html_layout(
     html.elem("div", attrs: ("data-tw-auto-break": direction), it.body)
   } else { it }
 }"""
+    if drawings:
+        probe += "\n" + drawing_rules(drawings)
     command = [
         typst,
         "compile",
@@ -238,16 +260,21 @@ def recover_html_layout(
             "",
         )
         return rejected(f"HTML layout replay failed: {error or 'no diagnostic available'}.")
-    candidate = html.fromstring(output.read_bytes())
+    candidate = parse_typst_html(output.read_bytes())
     stripped = copy.deepcopy(candidate)
     marks = stripped.xpath("//*[@data-tw-auto-break]")
-    if not marks:
+    drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
+    if not marks and not drawing_marks:
         return tree, counts, None
     if any(mark.getparent().tag != "body" for mark in marks):
         return rejected("Layout markers inside a block cannot be mapped safely.")
     for mark in marks:
         mark.drop_tree()
-    if html.tostring(stripped) != html.tostring(tree):
+    if drawing_marks:
+        matches = drawing_replay_matches(tree, stripped)
+    else:
+        matches = html.tostring(stripped) == html.tostring(tree)
+    if not matches:
         return rejected("Layout replay changed unrelated HTML content.")
     for mark in candidate.xpath("//*[@data-tw-auto-break]"):
         kind = mark.attrib.pop("data-tw-auto-break")
@@ -259,6 +286,7 @@ def recover_html_layout(
         else:
             counts[kind] += 1
             mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")
+    counts["drawing"] = len(drawing_marks)
     remaining = [d for d in typst_warnings(result.stderr) if d["message"] in ignored]
     for d in diagnostics:
         if d["message"] in ignored and d not in remaining:
