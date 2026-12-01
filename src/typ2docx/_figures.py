@@ -24,12 +24,27 @@ def prepare_figures(tree, metadata, warnings, positions=None):
     counts = Counter()
     records = []
     caption_positions = iter(positions or [])
+    existing_ids = {ident.replace("-", "_") for ident in tree.xpath("//*[@id]/@id")}
+    source_label_counts = Counter(
+        entry["label"].replace("-", "_") for entry in metadata if entry["label"]
+    )
     for i, (node, meta) in enumerate(zip(figures, metadata), 1):
         if node.xpath("ancestor::figure"):
             raise ValueError("Nested figures are not supported; flatten the figure wrapper.")
-        # Labeled figures must agree; never silently associate the wrong float.
-        if meta["label"] and node.get("id") != meta["label"]:
-            raise ValueError(f"Figure label mismatch: {meta['label']} / {node.get('id')}")
+        if label := meta["label"]:
+            html_id = node.get("id")
+            if html_id is not None and html_id != label:
+                raise ValueError(f"Figure label mismatch: {label} / {html_id}")
+            # Typst emits the ID only when a link needs it. Preserve a unique
+            # unused label as a bookmark too, while keeping explicit ID checks.
+            bookmark = label.replace("-", "_")
+            if (
+                html_id is None
+                and source_label_counts[bookmark] == 1
+                and bookmark not in existing_ids
+            ):
+                node.set("id", label)
+                existing_ids.add(bookmark)
         wide = meta["scope"] == "parent" and meta["placement"] != "none"
         if meta["scope"] == "parent" and not wide:
             warnings.append("scope: parent with placement: none has no full-width effect in Typst.")

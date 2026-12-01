@@ -209,3 +209,23 @@ Another statement.#footnote[An ordinary note.]
         [paragraph] = drawing.xpath('ancestor::*[local-name()="p"]')
         assert "Before  after." in "".join(paragraph.itertext())
         assert "An ordinary note." in "".join(notes.itertext())
+
+
+def test_unreferenced_figure_label_remains_a_word_bookmark(tmp_path):
+    source = tmp_path / "figures.typ"
+    source.write_text(
+        """#let sample() = rect(width: 15mm, height: 10mm)
+#figure(sample(), caption: [Unused figure label]) <unused-vector>
+#figure(sample(), caption: [Referenced figure]) <linked-vector>
+
+Text referencing @linked-vector.
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["figure_SEQ"] == 2 and result.audit["caption_REF"] == 1
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        bookmark_name = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}name"
+        bookmarks = document.xpath('//*[local-name()="bookmarkStart"]')
+        assert "_unused_vector" in {bookmark.get(bookmark_name) for bookmark in bookmarks}
