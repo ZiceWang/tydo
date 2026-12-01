@@ -138,3 +138,25 @@ def test_inline_math_remains_editable_in_recovered_grid_and_alignment(tmp_path):
         }
         assert document.xpath('//w:tbl[.//w:t="Root"]//m:oMath', namespaces=namespaces)
         assert document.xpath('//w:p[w:pPr/w:jc[@w:val="right"]]/m:oMath', namespaces=namespaces)
+
+
+def test_grid_with_incomplete_last_row_keeps_all_cells(tmp_path):
+    source = tmp_path / "schedule.typ"
+    source.write_text(
+        """#let schedule(..slots) = grid(columns: (1fr, 2fr, 1fr), ..slots)
+= Schedule
+#schedule([Monday], [Tuesday], [Wednesday], [Thursday])
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_grids"] == 1
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    namespaces = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    rows = document.xpath("//w:tbl/w:tr", namespaces=namespaces)
+    cells = [
+        ["".join(cell.itertext()) for cell in row.xpath("./w:tc", namespaces=namespaces)]
+        for row in rows
+    ]
+    assert cells == [["Monday", "Tuesday", "Wednesday"], ["Thursday", "", ""]]

@@ -237,7 +237,7 @@ def recover_html_layout(
   let fractional = it.columns.all(x => type(x) == fraction and x / 1fr > 0)
   let suitable = (
     n > 0 and (fractional or it.columns.all(x => x == auto)) and cells.len() > 0 and
-    calc.rem(cells.len(), n) == 0 and cells.all(c => {
+    cells.all(c => {
       let fields = c.fields()
       (c.func() == grid.cell and fields.at("x", default: auto) == auto and
         fields.at("y", default: auto) == auto and fields.at("colspan", default: 1) == 1 and
@@ -251,10 +251,12 @@ def recover_html_layout(
         html.elem("col", attrs: (style: "width: " + str(100 * (track / total)) + "%"))
       ).sum())
     }
+    let missing = calc.rem(n - calc.rem(cells.len(), n), n)
+    let bodies = cells.map(c => c.body) + ([],) * missing
     html.elem("div", attrs: ("data-tw-auto-break": "grid"),
       html.elem("table", tracks + html.elem("tbody",
-        cells.chunks(n).map(row =>
-          html.elem("tr", row.map(c => html.elem("td", c.body)).sum())
+        bodies.chunks(n).map(row =>
+          html.elem("tr", row.map(body => html.elem("td", body)).sum())
         ).sum()
       ))
     )
