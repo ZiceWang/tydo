@@ -5,15 +5,98 @@ import copy
 from lxml import html
 
 PRIMITIVES = ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
+COMPOSITIONS = ("stack", "rotate", "scale", "move", "skew")
+DRAWING_ELEMENTS = (*PRIMITIVES, *COMPOSITIONS, "place")
 DRAWING_XPATH = "//*[@data-tw-drawing]"
+
+_PICTURE_RULE = """
+#let tw-picture(it) = context if target() == "html" {
+  html.elem("span", attrs: ("data-tw-drawing": "1"), html.frame(it))
+} else { it }
+"""
+
+_COMPOSITION_RULES = """
+#let tw-drawing-info(node) = {
+  let kind = repr(node.func())
+  let primitive = kind in ("rect", "square", "circle", "ellipse", "line", "polygon", "curve")
+  let decoration = kind in (
+    "stack", "rotate", "scale", "move", "skew", "block", "box", "pad",
+    "place", "align", "sequence", "text", "space", "linebreak", "strong", "emph", "h", "v",
+  )
+  if not (primitive or decoration) { return (valid: false, paints: false, placed: false) }
+  let fields = node.fields()
+  let children = fields.at("children", default: ())
+  let body = fields.at("body", default: none)
+  if type(body) == content { children.push(body) }
+  let details = children.filter(it => type(it) == content).map(tw-drawing-info)
+  (
+    valid: details.all(it => it.valid),
+    paints: primitive or details.any(it => it.paints),
+    placed: kind == "place" or details.any(it => it.placed),
+  )
+}
+#let tw-composition(it) = {
+  let diagram = tw-drawing-info(it)
+  if diagram.valid and diagram.paints { tw-picture(it) } else { it }
+}
+"""
+
+_CANVAS_RULE = """
+#let tw-fixed-length(value) = (
+  type(value) == length or (type(value) == relative and value.ratio == 0%)
+)
+#show block: it => context {
+  let fields = it.fields()
+  let fixed-canvas = (
+    tw-fixed-length(fields.at("width", default: auto)) and
+    tw-fixed-length(fields.at("height", default: auto))
+  )
+  if target() == "html" and fixed-canvas {
+    let diagram = tw-drawing-info(it)
+    if diagram.valid and diagram.paints and diagram.placed {
+      // Unhandled placed children leave an empty div in the original HTML.
+      html.elem("div", tw-picture(it))
+    } else { it }
+  } else { it }
+}
+"""
 
 
 def drawing_rules(names):
-    return (
-        '#let tw-picture(it) = html.elem("span", attrs: ("data-tw-drawing": "1"), html.frame(it))\n'
-        + "\n".join(f"#show {name}: tw-picture" for name in names)
-        + "\n"
-    )
+    rules = [_PICTURE_RULE]
+    if any(name in COMPOSITIONS or name == "place" for name in names):
+        rules.append(_COMPOSITION_RULES)
+    rules.extend(f"#show {name}: tw-picture" for name in names if name in PRIMITIVES)
+    rules.extend(f"#show {name}: tw-composition" for name in names if name in COMPOSITIONS)
+    if "place" in names:
+        rules.append(_CANVAS_RULE)
+    return "\n".join(rules) + "\n"
+
+
+def unwrap_drawing_images(tree):
+    """Expose a sole figure image to Pandoc without changing inline prose."""
+    for marker in tree.xpath(DRAWING_XPATH):
+        if len(marker) != 1 or marker[0].get("data-tw-inline-svg") != "1":
+            continue
+        image = marker[0]
+        wrapper = marker
+        while (
+            (parent := wrapper.getparent()).tag in ("div", "p")
+            and not parent.attrib
+            and len(parent) == 1
+            and not (parent.text or "").strip()
+            and not (wrapper.tail or "").strip()
+        ):
+            wrapper = parent
+        if (
+            parent.tag == "figure"
+            and not (marker.text or "").strip()
+            and not (image.tail or "").strip()
+        ):
+            image.tail = wrapper.tail
+            parent.replace(wrapper, image)
+        else:
+            marker.drop_tag()
 
 
 def _trim_paragraphs(tree):

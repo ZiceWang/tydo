@@ -1,6 +1,6 @@
 """Resolve the Word profile and build the HTML bridge."""
 
-from ._drawings import PRIMITIVES
+from ._drawings import DRAWING_ELEMENTS
 from ._layout import describe_page_layout
 from ._source import inspect_paged_layout, recover_html_layout
 from .model import ConfigurationError
@@ -48,7 +48,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
             issues=[],
         )
         recovered = dict(page=0, column=0, grid=0, alignment=0, drawing=0)
-        if any(item["message"].split(" ", 1)[0] in PRIMITIVES for item in typst_diagnostics):
+        if any(item["message"].split(" ", 1)[0] in DRAWING_ELEMENTS for item in typst_diagnostics):
             tree, recovered, replay_issue = recover_html_layout(
                 tree,
                 typst_diagnostics,

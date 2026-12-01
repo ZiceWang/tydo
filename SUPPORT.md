@@ -55,6 +55,7 @@ uv run typ2docx "D:\my-project\main.typ" --output "D:\my-project\main.docx"
 | 脚注 | 转为原生 Word 脚注，从 1 开始连续编号 |
 | 图片 | 按当前栏宽等比例缩放；保留 Pandoc 导出的替代文字。正文 SVG 保留矢量，并在缺少位图时用 Typst 生成 PNG 备份 |
 | 基本绘图指令 | 自动识别 Typst 执行后得到的 `rect`、`square`、`circle`、`ellipse`、`line`、`polygon`、`curve`。原生绘制结果作为 SVG 图片，独立图或带题注的图可保留引用 |
+| 自定义函数生成的组合图 | 图元与短文字组成的 `stack`、变换后的图，以及固定尺寸 `block` 内通过 `place` 组装的图，可保留为整张 SVG。标题、列表、公式等有独立语义的混合组合会继续列在审计中 |
 | 输入与版心 | 可指定输入文件、单栏或双栏、A4 页边距与栏距 |
 | 检查报告 | 输出 `.audit.json`，记录跨栏对象、数学对象、SEQ、REF 和失效引用 |
 

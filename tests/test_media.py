@@ -1,4 +1,4 @@
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from zipfile import ZipFile
 
 from lxml import etree
@@ -66,3 +66,31 @@ Inline #circle(radius: 2mm, fill: aqua) marker.
         assert inline_paragraph.xpath('.//*[local-name()="drawing"]')
         vectors = [package.read(name) for name in package.namelist() if name.endswith(".svg")]
         assert any(b"viewBox=" in svg and b"<linearGradient" in svg for svg in vectors)
+
+
+def test_composed_function_drawings_are_kept_as_whole_figures(tmp_path):
+    example = Path(__file__).resolve().parents[1] / "examples" / "drawings.typ"
+    result = convert(example, tmp_path / "diagrams.docx", options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_drawings"] == 4
+    assert result.audit["figure_SEQ"] == result.audit["caption_REF"] == 3
+    assert result.audit["media"]["svg_fallbacks"] == 4
+    assert result.summary["data_tables"] == 0
+    assert all(item["status"] == "mapped" for item in result.audit["typst_diagnostics"])
+
+
+def test_stack_with_semantic_content_remains_a_reported_loss(tmp_path):
+    source = tmp_path / "mixed.typ"
+    source.write_text(
+        """= Mixed content
+#stack(dir: ltr, rect(width: 10mm, height: 5mm), circle(radius: 2mm))
+
+#stack(dir: ttb, heading[Retain the heading's semantics], [Ordinary text])
+""",
+        encoding="utf-8",
+    )
+    result = convert(source)
+    assert result.audit["layout"]["recovered_drawings"] == 1
+    stacks = [
+        item for item in result.audit["typst_diagnostics"] if item["message"].startswith("stack ")
+    ]
+    assert [item["status"] for item in stacks] == ["mapped", "unmapped"]

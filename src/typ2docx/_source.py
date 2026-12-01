@@ -8,7 +8,13 @@ from pathlib import Path
 
 from lxml import html
 
-from ._drawings import DRAWING_XPATH, PRIMITIVES, drawing_replay_matches, drawing_rules
+from ._drawings import (
+    DRAWING_ELEMENTS,
+    DRAWING_XPATH,
+    drawing_replay_matches,
+    drawing_rules,
+    unwrap_drawing_images,
+)
 from ._svg_html import parse_typst_html
 from .model import ConversionError
 
@@ -170,7 +176,7 @@ def recover_html_layout(
         ignored.add("align was ignored during HTML export")
     drawings = [
         name
-        for name in PRIMITIVES
+        for name in DRAWING_ELEMENTS
         if include_drawings
         and any(d["message"] == f"{name} was ignored during HTML export" for d in diagnostics)
     ]
@@ -290,6 +296,8 @@ def recover_html_layout(
             counts[kind] += 1
             mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")
     counts["drawing"] = len(drawing_marks)
+    if drawing_marks:
+        unwrap_drawing_images(candidate)
     remaining = [d for d in typst_warnings(result.stderr) if d["message"] in ignored]
     for d in diagnostics:
         if d["message"] in ignored and d not in remaining:
