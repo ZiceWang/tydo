@@ -38,3 +38,23 @@ def test_relative_page_settings_follow_the_physical_text_area(
     assert int(margins.get(f"{W}left")) == int(margins.get(f"{W}right")) == expected_width * 2
     assert int(margins.get(f"{W}top")) == int(margins.get(f"{W}bottom")) == expected_height * 2
     assert int(section.find(f"{W}cols").get(f"{W}space")) == round(expected_gap * 20)
+
+
+def test_graphics_only_document_uses_source_page_settings(tmp_path):
+    source = tmp_path / "artwork.typ"
+    source.write_text(
+        """#let sheet-width = int(sys.inputs.at("width")) * 1mm
+#set page(width: sheet-width, height: 160mm, margin: 15mm)
+#let seal() = circle(radius: 18mm, fill: blue)
+#figure(seal(), caption: none)
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True, typst_input=("width=120",)))
+    assert result.audit["layout"]["recovered_drawings"] == 1
+    assert result.audit["layout"]["applied_mm"]["width"] == pytest.approx(120)
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    [size] = document.iterfind(f".//{W}pgSz")
+    assert int(size.get(f"{W}w")) == round(120 * 1440 / 25.4)
+    assert int(size.get(f"{W}h")) == round(160 * 1440 / 25.4)

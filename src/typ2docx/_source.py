@@ -11,6 +11,7 @@ from lxml import html
 from ._drawings import (
     DRAWING_ELEMENTS,
     DRAWING_XPATH,
+    PRIMITIVES,
     drawing_replay_matches,
     drawing_rules,
     unwrap_drawing_images,
@@ -85,11 +86,10 @@ def _with_typst_probe(source, root, inputs, command, probe):
     project = Path(root).resolve() if root else source.parent
     include = "/" + source.relative_to(project).as_posix()
     wrapper = probe + "\n#include " + json.dumps(include, ensure_ascii=False) + "\n"
+    args = [*command, "--root", str(project)]
     for item in inputs:
-        command += ["--input", item]
-    return subprocess.run(
-        [*command, "--root", str(project)], input=wrapper, capture_output=True, encoding="utf-8"
-    )
+        args.extend(("--input", item))
+    return subprocess.run(args, input=wrapper, capture_output=True, encoding="utf-8")
 
 
 _PAGE_PROBE = """
@@ -130,20 +130,22 @@ _PAGE_PROBE = """
 
 def inspect_paged_layout(source, root, inputs, *, typst):
     """Evaluate style at document elements while Typst lays out the paged target."""
-    result = _with_typst_probe(
-        source,
-        root,
-        inputs,
-        [typst, "eval", "--in", "-", "query(<tw-docx-page-sample>).map(it => it.value)"],
-        _PAGE_PROBE,
-    )
-    if result.returncode:
-        first_error = next(
-            (line.strip() for line in result.stderr.splitlines() if line.startswith("error:")),
-            "Typst paged layout probe failed",
-        )
-        return [], first_error
-    return json.loads(result.stdout), None
+    command = [typst, "eval", "--in", "-", "query(<tw-docx-page-sample>).map(it => it.value)"]
+    graphics = ("figure", "image", "block", "grid", *PRIMITIVES)
+    extra_rules = "\n".join(f"#show {name}: tw-page" for name in graphics)
+    # Only sample graphics when there are no text anchors. In prose documents a
+    # shape may sit in a floating figure or running header with different styles.
+    for probe in (_PAGE_PROBE, _PAGE_PROBE + extra_rules):
+        result = _with_typst_probe(source, root, inputs, command, probe)
+        if result.returncode:
+            first_error = next(
+                (line.strip() for line in result.stderr.splitlines() if line.startswith("error:")),
+                "Typst paged layout probe failed",
+            )
+            return [], first_error
+        if samples := json.loads(result.stdout):
+            return samples, None
+    return [], None
 
 
 def _has_supported_marker_parent(mark):
