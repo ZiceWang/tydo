@@ -189,3 +189,23 @@ A note.#footnote[See #image("asset.svg", alt: "In note", width: 25%).]
                 [vector] = blip.xpath('.//*[local-name()="svgBlip"]')
                 assert package.read(paths[vector.get(embed)]) == svg
                 assert package.read(paths[blip.get(embed)]).startswith(b"\x89PNG\r\n\x1a\n")
+
+
+def test_drawing_function_survives_inside_footnote(tmp_path):
+    source = tmp_path / "note-drawing.typ"
+    source.write_text(
+        """#let marker() = circle(radius: 2mm, fill: blue)
+A statement.#footnote[Before #marker() after.]
+Another statement.#footnote[An ordinary note.]
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_drawings"] == 1
+    assert result.audit["footnotes"] == 2
+    with ZipFile(result.output) as package:
+        notes = etree.fromstring(package.read("word/footnotes.xml"))
+        [drawing] = notes.xpath('//*[local-name()="drawing"]')
+        [paragraph] = drawing.xpath('ancestor::*[local-name()="p"]')
+        assert "Before  after." in "".join(paragraph.itertext())
+        assert "An ordinary note." in "".join(notes.itertext())

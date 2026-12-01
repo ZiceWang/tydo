@@ -123,6 +123,17 @@ def _remove_empty_paragraph(paragraph):
 def _unpaint(tree, split_inline):
     for marker in tree.xpath(DRAWING_XPATH):
         paragraph = marker.getparent()
+        if (
+            split_inline
+            and paragraph.tag == "li"
+            and paragraph.xpath('parent::ol/parent::section[@role="doc-endnotes"]')
+        ):
+            # A single-paragraph Typst footnote omits its <p> wrapper in HTML.
+            note = paragraph
+            paragraph = html.Element("p")
+            paragraph.text, note.text = note.text, None
+            paragraph.extend(list(note))
+            note.append(paragraph)
         if paragraph.tag != "p":
             marker.drop_tree()
             continue
