@@ -160,3 +160,133 @@ def test_grid_with_incomplete_last_row_keeps_all_cells(tmp_path):
         for row in rows
     ]
     assert cells == [["Monday", "Tuesday", "Wednesday"], ["Thursday", "", ""]]
+
+
+def test_cv_layout_recovers_aligned_links_horizontal_rules_and_grid_cells(tmp_path):
+    source = tmp_path / "resume.typ"
+    source.write_text(
+        """#set page(paper: "a4", margin: 15mm)
+#align(center)[
+  #text(size: 20pt, weight: "bold")[Jane Doe]
+  #v(4pt)
+  #link("mailto:jane@example.com")[jane\\@example.com] | #link("https://example.com")[Site]
+]
+
+#block[
+  #text(weight: "bold", fill: rgb("#283f80"))[EDUCATION]
+  #line(length: 100%, stroke: 0.5pt + rgb("#283f80"))
+]
+
+#align(bottom, grid(
+  columns: (1fr, auto),
+  grid(columns: 1fr, align(left)[#text(weight: "bold")[Example University]], [B.S. Computer Science]),
+  align(right + bottom)[#text(style: "italic")[2024 - 2028]],
+))
+
+#grid(
+  columns: (auto, 1fr),
+  align: horizon,
+  text(weight: "bold")[PROJECTS],
+  line(length: 100%, stroke: 0.4pt + rgb("#999999")),
+)
+
+#grid(
+  columns: (1fr, auto),
+  [#link("https://example.com/proj")[Project Alpha]],
+  align(right)[Open Source],
+)
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_alignments"] == 1
+    assert result.audit["layout"]["recovered_grids"] == 3
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        styles = etree.fromstring(package.read("word/styles.xml"))
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    text_all = "".join(document.xpath("//w:t/text()", namespaces=ns))
+    for expected in (
+        "Jane Doe",
+        "jane@example.com",
+        "EDUCATION",
+        "Example University",
+        "B.S. Computer Science",
+        "2024 - 2028",
+        "PROJECTS",
+        "Project Alpha",
+        "Open Source",
+    ):
+        assert expected in text_all
+    assert document.xpath('//w:p[contains(., "Jane Doe")]/w:pPr/w:jc[@w:val="center"]', namespaces=ns)
+    assert document.xpath(
+        '//w:tc[contains(., "Open Source")]/w:p/w:pPr/w:jc[@w:val="right"]', namespaces=ns
+    )
+    assert document.xpath(
+        '//w:tc[contains(., "2024 - 2028")]/w:p/w:pPr/w:jc[@w:val="right"]', namespaces=ns
+    )
+    rule_colors = document.xpath("//w:pPr/w:pBdr/w:bottom/@w:color", namespaces=ns)
+    assert "283F80" in rule_colors and "999999" in rule_colors
+    by_id = {
+        s.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}styleId"): s
+        for s in styles.xpath("//w:style", namespaces=ns)
+    }
+    [edu_run] = [
+        r for r in document.xpath("//w:r", namespaces=ns) if "EDUCATION" in "".join(r.itertext())
+    ]
+    edu_style = by_id[edu_run.xpath("./w:rPr/w:rStyle/@w:val", namespaces=ns)[0]]
+    assert edu_style.xpath("./w:rPr/w:b", namespaces=ns)
+    date_runs = [
+        r for r in document.xpath("//w:r", namespaces=ns) if "2024" in "".join(r.itertext())
+    ]
+    assert date_runs and any(
+        by_id[r.xpath("./w:rPr/w:rStyle/@w:val", namespaces=ns)[0]].xpath("./w:rPr/w:i", namespaces=ns)
+        for r in date_runs
+    )
+
+
+def test_math_operators_do_not_break_font_replay(tmp_path):
+    source = tmp_path / "ops.typ"
+    source.write_text(
+        """#set text(font: "Times New Roman", size: 10pt)
+#text(size: 16pt, weight: "bold")[Operator Test]
+
+$ lim_(n -> infinity) 1/n + max_i x_i + min_i x_i + sin(x) = 0 $
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["omml"] == 1
+    assert result.audit["layout"]["issues"] == []
+    assert any(
+        s["latin"] == "times new roman" and s["size_pt"] == 16.0 and s["bold"]
+        for s in result.audit["fonts"]["character_styles"]
+    )
+
+
+def test_columns_block_recovers_body_equations_and_colon_labels(tmp_path):
+    source = tmp_path / "twocol.typ"
+    source.write_text(
+        """#set page(paper: "a4", margin: 18mm)
+#text(size: 16pt, weight: "bold")[Conference Paper]
+
+#columns(2, gutter: 8mm)[
+  = Introduction
+  See @fig:plot and @eq:risk.
+
+  #figure(rect(width: 20mm, height: 10mm, fill: blue), caption: [Sample plot.]) <fig:plot>
+
+  #set math.equation(numbering: "(1)")
+  $ cal(L)(theta) = 1/N sum_(i=1)^N x_i $ <eq:risk>
+]
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["columns"] == ["1", "2"]
+    assert result.audit["omml"] == 1
+    assert result.audit["equation_SEQ"] == 1
+    assert result.audit["figure_SEQ"] == 1
+    assert result.audit["layout"]["recovered_columns"] is True
+    assert result.audit["layout"]["recovered_drawings"] == 1
+    assert result.audit["missing_targets"] == []

@@ -69,6 +69,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
         recovered_grids=recovered["grid"],
         recovered_alignments=recovered["alignment"],
         recovered_drawings=recovered["drawing"],
+        recovered_columns=bool(recovered.get("columns_spec")),
         pagination="Word reflows text; Typst line breaks and automatic page placement are not copied.",
     )
     if general:
@@ -120,6 +121,10 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
     if cfg.columns > 1 and not 0 <= cfg.gutter_mm * (cfg.columns - 1) < full_mm:
         raise ConfigurationError("--gutter-mm is outside the usable page width")
     column_mm = (full_mm - cfg.gutter_mm * (cfg.columns - 1)) / cfg.columns
+    if cfg.columns == 1 and (cols_spec := recovered.get("columns_spec")):
+        rec_cols, rec_gutter = cols_spec
+        if rec_cols > 1 and 0 <= rec_gutter * (rec_cols - 1) < full_mm:
+            column_mm = (full_mm - rec_gutter * (rec_cols - 1)) / rec_cols
     layout["applied_mm"] = dict(
         width=width_mm,
         height=height_mm,

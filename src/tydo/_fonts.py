@@ -22,25 +22,39 @@ FONT_RULE = """
   let fonts = text.font
   let size = text.size.to-absolute().pt()
   let fill = if type(text.fill) == color { text.fill.to-hex() } else { repr(type(text.fill)) }
+  let weight = text.weight
+  let bold = weight in ("semibold", "bold", "extrabold", "black") or (type(weight) == int and weight >= 600)
+  let italic = text.style in ("italic", "oblique")
   let default-font = fonts in ("libertinus serif", ("libertinus serif",))
-  if fonts == "new computer modern math" or (default-font and size == 11 and fill == "#000000") { it }
+  if fonts == "new computer modern math" or (default-font and size == 11 and fill == "#000000" and not bold and not italic) { it }
   else {
     let specs = if type(fonts) == array { fonts } else { (fonts,) }
     let families = specs.map(spec => if type(spec) == str { spec } else {
       let covers = spec.at("covers", default: none)
       (name: spec.name, covers: if type(covers) == str { covers } else { "custom" })
     })
-    html.elem("span", attrs: ("data-tw-fonts": json.encode((families: families, size: size, fill: fill))), it)
+    html.elem("span", attrs: ("data-tw-fonts": json.encode((families: families, size: size, fill: fill, bold: bold, italic: italic))), it)
   }
 } else { it }
 """
 
 
 def normalize_font_probe_math(tree):
-    """Ignore grouping rows that Typst adds around one script during the text probe."""
+    """Ignore grouping rows and operator markup that Typst shifts during the text probe."""
     for row in reversed(tree.xpath("//math//mrow[not(@*)][count(*)=1]")):
         if not (row.text or "").strip() and not (row[0].tail or "").strip():
             row.drop_tag()
+    # Under `#show text: context ...`, Typst serializes named alphabetic operators
+    # like `lim`/`max`/`sin` as `<mtext>op</mtext><mspace width="0.16666666666666666em"/>`
+    # instead of `<mo lspace="0em" rspace="0.16666666666666666em">op</mo>`.
+    for op in tree.xpath("//math//mo"):
+        text = (op.text or "").strip()
+        if text and all(ch.isalpha() for ch in text):
+            op.tag = "mtext"
+            op.attrib.clear()
+    for space in list(tree.xpath('//math//mspace[@width="0.16666666666666666em"]')):
+        if not (space.text or "").strip() and not (space.tail or "").strip():
+            space.drop_tree()
 
 
 def _families(specs):
@@ -76,18 +90,27 @@ def prepare_font_styles(tree):
         else:
             unsupported_fills["transparent color" if fill.startswith("#") else fill] += 1
         # Keep the existing caption and link typography while passing through
-        # the foreground color independently of font family support.
+        # the foreground color and explicit weight/style independently of font family support.
+        bold = bool(properties.get("bold")) and not bool(
+            span.xpath(
+                "ancestor::h1 | ancestor::h2 | ancestor::h3 | ancestor::h4"
+                " | ancestor::h5 | ancestor::h6 | ancestor::strong | ancestor::b"
+            )
+        )
+        italic = bool(properties.get("italic")) and not bool(
+            span.xpath("ancestor::em | ancestor::i")
+        )
         if span.xpath("ancestor::figcaption | ancestor::a"):
             audit["unsupported_runs"] += int(families is not None)
             families, size = None, None
             if color == "000000":
                 color = None
-        if families is None and size is None and color is None:
+        if families is None and size is None and color is None and not bold and not italic:
             span.drop_tag()
             continue
         highlighted = bool(span.xpath("ancestor::mark"))
         name = styles.setdefault(
-            (families or (None, None), size, color, highlighted),
+            (families or (None, None), size, color, highlighted, bold, italic),
             f"{FONT_STYLE_PREFIX}{len(styles) + 1}",
         )
         span.set("custom-style", name)
@@ -99,8 +122,10 @@ def prepare_font_styles(tree):
             "size_pt": size,
             "color": color,
             "highlighted": highlighted,
+            "bold": bold,
+            "italic": italic,
         }
-        for ((latin, east_asia), size, color, highlighted), name in styles.items()
+        for ((latin, east_asia), size, color, highlighted, bold, italic), name in styles.items()
     ]
     audit["unsupported_fills"] = dict(unsupported_fills)
     return audit
@@ -123,6 +148,10 @@ def apply_font_styles(doc, audit):
             style.font.color.rgb = RGBColor.from_string(record["color"])
         if record["highlighted"]:
             style.font.highlight_color = WD_COLOR_INDEX.YELLOW
+        if record.get("bold"):
+            style.font.bold = True
+        if record.get("italic"):
+            style.font.italic = True
         if record["color"] is not None or record["highlighted"]:
             run_styles[style.style_id] = record
     if not run_styles:

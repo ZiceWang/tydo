@@ -13,6 +13,13 @@ DRAWING_ELEMENTS = (*PRIMITIVES, *COMPOSITIONS, *CANVAS_TRIGGERS)
 DRAWING_XPATH = "//*[@data-tw-drawing]"
 
 _PICTURE_RULE = """
+#let tw-horizontal-rule(it) = {
+  let fields = it.fields()
+  let length = fields.at("length", default: 30pt)
+  let has-end = fields.at("end", default: none) != none
+  let angle = fields.at("angle", default: 0deg)
+  not has-end and angle == 0deg and type(length) == relative and length.ratio > 0%
+}
 #let tw-picture(it) = context if target() == "html" {
   html.elem("span", attrs: ("data-tw-drawing": "1"), html.frame(it))
 } else { it }
@@ -74,7 +81,13 @@ def drawing_rules(names):
     canvas = any(name in CANVAS_TRIGGERS for name in names)
     if canvas or any(name in COMPOSITIONS for name in names):
         rules.append(_COMPOSITION_RULES)
-    rules.extend(f"#show {name}: tw-picture" for name in names if name in PRIMITIVES)
+    rules.extend(
+        "#show line: it => if tw-horizontal-rule(it) { it } else { tw-picture(it) }"
+        if name == "line"
+        else f"#show {name}: tw-picture"
+        for name in names
+        if name in PRIMITIVES
+    )
     rules.extend(f"#show {name}: tw-composition" for name in names if name in COMPOSITIONS)
     if canvas:
         rules.append(_CANVAS_RULE)

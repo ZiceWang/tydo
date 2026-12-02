@@ -15,7 +15,11 @@ def collect_table_options(blocks):
     """Associate evaluated table options with their native Word table."""
     tables = {}
     for block in blocks:
-        if "grid_tracks" not in block and "table_properties" not in block:
+        if (
+            "grid_tracks" not in block
+            and "table_properties" not in block
+            and "cell_alignments" not in block
+        ):
             continue
         [table] = [node for node in block["members"] if node.tag == qn("w:tbl")]
         tables[table] = block
@@ -154,7 +158,14 @@ def format_tables(
                 cell.width = Mm(sum(widths[j : j + span]))
                 if general:
                     if properties:
-                        style_cell(cell, j, properties, header=i in header_indices)
+                        cell_align = options.get("cell_alignments", {}).get((i, j))
+                        style_cell(
+                            cell,
+                            j,
+                            properties,
+                            header=i in header_indices,
+                            cell_alignment=cell_align,
+                        )
                     continue
                 cell.vertical_alignment = 1
                 cell_pr = cell._tc.get_or_add_tcPr()

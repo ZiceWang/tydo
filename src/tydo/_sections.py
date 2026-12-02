@@ -32,12 +32,15 @@ def collect_single_sections(body, sections, wide_nodes):
         elif stack:
             for rec in stack:
                 rec["members"].append(child)
-                wide_nodes.add(child)
+                if rec["role"] != "columns":
+                    wide_nodes.add(child)
     if any("end_node" not in s for s in sections):
         raise ValueError("Pandoc lost a single-column section marker.")
 
 
-def _make_section_break(marker, template_sec, section_columns, break_type="continuous"):
+def _make_section_break(
+    marker, template_sec, section_columns, break_type="continuous", gutter_mm=None
+):
     for child in list(marker):
         marker.remove(child)
     props = element("w:pPr")
@@ -49,6 +52,8 @@ def _make_section_break(marker, template_sec, section_columns, break_type="conti
         cols = element("w:cols")
         section.append(cols)
     cols.set(qn("w:num"), str(section_columns))
+    if gutter_mm is not None:
+        cols.set(qn("w:space"), str(round(gutter_mm * 1440 / 25.4)))
     kind = section.find(qn("w:type"))
     if kind is None:
         kind = element("w:type")
@@ -213,6 +218,32 @@ def apply_single_sections(body, sections, final_sec, columns, initial_break_node
         children = list(body)
         s_idx = children.index(start)
         e_idx = children.index(end)
+
+        if rec["role"] == "columns":
+            sec_cols = rec.get("columns", 2)
+            sec_gutter = rec.get("gutter_mm", 7.0)
+            has_before = any(c.tag in (qn("w:p"), qn("w:tbl")) for c in children[:s_idx])
+            tail = [c for c in children[e_idx + 1 :] if c.tag in (qn("w:p"), qn("w:tbl"))]
+            if has_before:
+                _make_section_break(start, final_sec, columns, "continuous")
+            else:
+                start.getparent().remove(start)
+            if not tail:
+                end.getparent().remove(end)
+                cols = final_sec.find(qn("w:cols"))
+                if cols is None:
+                    cols = element("w:cols")
+                    final_sec.append(cols)
+                cols.set(qn("w:num"), str(sec_cols))
+                cols.set(qn("w:space"), str(round(sec_gutter * 1440 / 25.4)))
+                kind = final_sec.find(qn("w:type"))
+                if kind is None:
+                    kind = element("w:type")
+                    final_sec.insert(0, kind)
+                kind.set(qn("w:val"), "continuous")
+            else:
+                _make_section_break(end, final_sec, sec_cols, "continuous", gutter_mm=sec_gutter)
+            continue
 
         # Already inside the leading 1-column front section, or single-column document.
         if columns == 1 or (init_idx != -1 and e_idx < children.index(initial_break_node)):

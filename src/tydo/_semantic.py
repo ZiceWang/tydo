@@ -22,6 +22,27 @@ def _make_page_break_paragraph(marker, kind="page"):
     marker.append(r)
 
 
+def _make_rule_paragraph(marker, spec):
+    points, color = spec if isinstance(spec, list) and len(spec) == 2 else (0.5, "000000")
+    for child in list(marker):
+        marker.remove(child)
+    props = element("w:pPr")
+    borders = element("w:pBdr")
+    borders.append(
+        element(
+            "w:bottom",
+            val="single",
+            sz=str(max(2, min(96, round(points * 8)))),
+            space="1",
+            color=str(color).upper(),
+        )
+    )
+    props.append(borders)
+    props.append(element("w:spacing", before="0", after="60", line="40", lineRule="exact"))
+    props.append(element("w:ind", firstLine="0"))
+    marker.append(props)
+
+
 def _set_run_font(run_el, east_asia=None, size_pt=None, bold=None, italic=None):
     rpr = run_el.find(qn("w:rPr"))
     if rpr is None:
@@ -112,8 +133,15 @@ def apply_semantic_blocks(body, semantic, style="ieee"):
     starts = {b["start"]: b for b in semantic["blocks"]}
     ends = {b["end"]: b for b in semantic["blocks"]}
     breaks = semantic["flow_breaks"]
+    rules = semantic.get("rules", {})
     stack = []
     has_explicit_front = False
+
+    if rules:
+        for para in list(body.xpath(".//w:p")):
+            text = _node_text(para).strip()
+            if text in rules:
+                _make_rule_paragraph(para, rules[text])
 
     for child in list(body):
         text = _node_text(child)

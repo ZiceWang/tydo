@@ -76,7 +76,7 @@ def prepare_footnotes(tree):
 
 def prepare_semantic_blocks(tree):
     """Turn data-tw HTML hints into marker paragraphs that survive Pandoc."""
-    sections, blocks, flow_breaks = [], [], {}
+    sections, blocks, flow_breaks, rules = [], [], {}, {}
     journal = None
     for node in tree.xpath("//*[@data-tw-journal]"):
         journal = {child.get("class"): child.text_content().strip() for child in node}
@@ -87,12 +87,21 @@ def prepare_semantic_blocks(tree):
             issue=node.get("data-issue"),
         )
         node.drop_tree()
-    sec_i = blk_i = brk_i = 0
+    sec_i = blk_i = brk_i = rule_i = 0
     for node in list(tree.xpath("//*[@data-tw]")):
         role = (node.get("data-tw") or "").strip()
         if not role:
             continue
-        if role in ("page-break", "column-break"):
+        if role == "rule":
+            rule_i += 1
+            token = f"TWRULE{rule_i:05}"
+            p = html.Element("p")
+            p.text = token
+            node.addprevious(p)
+            spec = json.loads(node.get("data-tw-rule", '[0.5, "000000"]'))
+            node.getparent().remove(node)
+            rules[token] = spec
+        elif role in ("page-break", "column-break"):
             brk_i += 1
             token = f"TWPAGEBREAK{brk_i:05}"
             p = html.Element("p")
@@ -100,22 +109,24 @@ def prepare_semantic_blocks(tree):
             node.addprevious(p)
             node.getparent().remove(node)
             flow_breaks[token] = role.removesuffix("-break")
-        elif role in ("single-page", "single-section", "cover-page", "contributions-page"):
+        elif role in ("single-page", "single-section", "cover-page", "contributions-page", "columns"):
             sec_i += 1
             start, end = f"TWSECSTART{sec_i:05}", f"TWSECEND{sec_i:05}"
             before, after = html.Element("p"), html.Element("p")
             before.text, after.text = start, end
             node.addprevious(before)
             node.addnext(after)
-            sections.append(
-                dict(
-                    index=sec_i,
-                    start=start,
-                    end=end,
-                    role=role,
-                    mode="continuous" if role == "single-section" else "page",
-                )
+            section = dict(
+                index=sec_i,
+                start=start,
+                end=end,
+                role=role,
+                mode="continuous" if role in ("single-section", "columns") else "page",
             )
+            if role == "columns":
+                section["columns"] = int(node.attrib.pop("data-tw-columns", "2"))
+                section["gutter_mm"] = float(node.attrib.pop("data-tw-gutter-mm", "7"))
+            sections.append(section)
         else:
             blk_i += 1
             start, end = f"TWBLKSTART{blk_i:05}", f"TWBLKEND{blk_i:05}"
@@ -131,20 +142,40 @@ def prepare_semantic_blocks(tree):
                 ):
                     if attribute in node.attrib:
                         block[key] = json.loads(node.attrib.pop(attribute))
+                cell_alignments = {}
+                table = node.find("table")
+                if table is not None:
+                    for r_idx, tr in enumerate(table.xpath(".//tr")):
+                        c_idx = 0
+                        for td in tr.xpath("./td | ./th"):
+                            span = int(td.get("colspan", "1"))
+                            marks = td.xpath(".//*[@data-tw-cell-align]")
+                            if marks:
+                                cell_alignments[(r_idx, c_idx)] = marks[0].get("data-tw-cell-align")
+                                for mark in marks:
+                                    mark.drop_tag()
+                            c_idx += span
+                if cell_alignments:
+                    block["cell_alignments"] = cell_alignments
             blocks.append(block)
-    return dict(sections=sections, blocks=blocks, flow_breaks=flow_breaks, journal=journal)
+    return dict(
+        sections=sections, blocks=blocks, flow_breaks=flow_breaks, rules=rules, journal=journal
+    )
 
 
 def normalize_bookmarks(tree):
-    identifiers = [node.get("id").replace("-", "_") for node in tree.xpath("//*[@id]")]
+    def _clean_id(value):
+        return value.replace("-", "_").replace(":", "_")
+
+    identifiers = [_clean_id(node.get("id")) for node in tree.xpath("//*[@id]")]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError(
             "Duplicate HTML IDs after bookmark normalization; rename conflicting labels"
         )
     for node in tree.xpath("//*[@id]"):
-        node.set("id", node.get("id").replace("-", "_"))
+        node.set("id", _clean_id(node.get("id")))
     for node in tree.xpath('//a[starts-with(@href,"#")]'):
-        node.set("href", node.get("href").replace("-", "_"))
+        node.set("href", "#" + _clean_id(node.get("href")[1:]))
     # A linked citation can also be a backlink target; preserve both roles.
     for node in tree.xpath("//a[@id]"):
         ident = node.attrib.pop("id")

@@ -65,6 +65,10 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
     tree, layout, full_mm, column_mm = resolve_layout(
         source, cfg, source_info, tree, typst_diagnostics, directory
     )
+    if layout.get("recovered_columns"):
+        source_info = inspect_source(
+            source, cfg.root, cfg.typst_input, typst=cfg.typst, unwrap_columns=True
+        )
 
     warnings = []
     font_audit = prepare_font_styles(tree)

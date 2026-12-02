@@ -119,9 +119,13 @@ def style_table(table, properties):
     pr.insert_element_before(borders, "w:tblLayout", "w:tblCellMar", "w:tblLook")
 
 
-def style_cell(cell, column, properties, *, header=False):
+def style_cell(cell, column, properties, *, header=False, cell_alignment=None):
     alignments = properties["alignment"]
-    alignment = (alignments[column % len(alignments)] if alignments else None) or "auto"
+    alignment = (
+        cell_alignment
+        or (alignments[column % len(alignments)] if alignments else None)
+        or "auto"
+    )
     axes = alignment.split(" + ")
     horizontal = next((_HORIZONTAL[axis] for axis in axes if axis in _HORIZONTAL), None)
     vertical = next((_VERTICAL[axis] for axis in axes if axis in _VERTICAL), WD_ALIGN_VERTICAL.TOP)

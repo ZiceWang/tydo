@@ -34,20 +34,20 @@ def prepare_figures(tree, metadata, warnings, positions=None):
     counts = Counter()
     records = []
     caption_positions = iter(positions or [])
-    existing_ids = {ident.replace("-", "_") for ident in tree.xpath("//*[@id]/@id")}
+    existing_ids = {re.sub(r"[^A-Za-z0-9_]", "_", ident) for ident in tree.xpath("//*[@id]/@id")}
     source_label_counts = Counter(
-        entry["label"].replace("-", "_") for entry in metadata if entry["label"]
+        re.sub(r"[^A-Za-z0-9_]", "_", entry["label"]) for entry in metadata if entry["label"]
     )
     for i, (node, meta) in enumerate(zip(figures, metadata), 1):
         if node.xpath("ancestor::figure"):
             raise ValueError("Nested figures are not supported; flatten the figure wrapper.")
         if label := meta["label"]:
             html_id = node.get("id")
-            if html_id is not None and html_id != label:
+            if html_id is not None and html_id != label and not re.fullmatch(r"loc-\d+", html_id):
                 raise ValueError(f"Figure label mismatch: {label} / {html_id}")
             # Typst emits the ID only when a link needs it. Preserve a unique
             # unused label as a bookmark too, while keeping explicit ID checks.
-            bookmark = label.replace("-", "_")
+            bookmark = re.sub(r"[^A-Za-z0-9_]", "_", label)
             if (
                 html_id is None
                 and source_label_counts[bookmark] == 1

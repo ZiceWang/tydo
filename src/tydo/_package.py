@@ -33,7 +33,7 @@ def build_report(
         raise ValueError(f"Unresolved internal references: {missing}")
     xml_text = "".join(body.xpath(".//w:t/text()"))
     if re.search(
-        r"TW(?:FIGSTART|FIGEND|CAP|EQUATION|SECSTART|SECEND|BLKSTART|BLKEND|PAGEBREAK)\d{5}",
+        r"TW(?:FIGSTART|FIGEND|CAP|EQUATION|SECSTART|SECEND|BLKSTART|BLKEND|PAGEBREAK|RULE)\d{5}",
         xml_text,
     ):
         raise ValueError("Conversion markers remain in the document.")
