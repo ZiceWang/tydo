@@ -122,7 +122,12 @@ def prepare_semantic_blocks(tree):
             before.text, after.text = start, end
             node.addprevious(before)
             node.addnext(after)
-            blocks.append(dict(index=blk_i, start=start, end=end, role=role))
+            block = dict(index=blk_i, start=start, end=end, role=role)
+            if role == "fixed-grid" and "data-tw-grid-pt" in node.attrib:
+                block["grid_points"] = [
+                    float(value) for value in node.attrib.pop("data-tw-grid-pt").split(",")
+                ]
+            blocks.append(block)
     return dict(sections=sections, blocks=blocks, flow_breaks=flow_breaks, journal=journal)
 
 

@@ -60,24 +60,51 @@ def test_graphics_only_document_uses_source_page_settings(tmp_path):
     assert int(size.get(f"{W}h")) == round(160 * 1440 / 25.4)
 
 
-def test_percentage_grid_tracks_keep_partial_table_width(tmp_path):
+@pytest.mark.parametrize(
+    ("tracks", "table_twips", "column_twips"),
+    [("15%, 35%", "2000", ["600", "1400"]), ("1.5em, 50pt", "1600", ["600", "1000"])],
+)
+def test_measured_grid_tracks_keep_partial_table_width(tmp_path, tracks, table_twips, column_twips):
     source = tmp_path / "relative-grid.typ"
     source.write_text(
-        """#set page(width: 240pt, height: 350pt, margin: 20pt)
-#let legend(item, key) = grid(columns: (15%, 35%), item, key)
-= Relative grid
-#legend[Metric][Description]
-""",
+        "#set page(width: 240pt, height: 350pt, margin: 20pt)\n"
+        "#set text(size: 20pt)\n"
+        "#set figure.caption(position: top)\n"
+        f"#let legend(item, key) = grid(columns: ({tracks}), item, key)\n"
+        "#figure(legend[Metric][Description], kind: table, caption: [Legend]) <legend>\n\n"
+        "See @legend.\n",
         encoding="utf-8",
     )
     result = convert(source, options=ConversionOptions(strict=True))
     assert result.audit["layout"]["recovered_grids"] == 1
+    assert result.audit["table_SEQ"] == result.audit["caption_REF"] == 1
     with ZipFile(result.output) as package:
         document = etree.fromstring(package.read("word/document.xml"))
     [table] = document.iterfind(f".//{W}tbl")
     width = table.find(f"{W}tblPr/{W}tblW")
-    assert width.get(f"{W}type") == "dxa" and width.get(f"{W}w") == "2000"
+    assert width.get(f"{W}type") == "dxa" and width.get(f"{W}w") == table_twips
+    assert [
+        column.get(f"{W}w") for column in table.iterfind(f"{W}tblGrid/{W}gridCol")
+    ] == column_twips
+
+
+def test_fixed_grid_overflow_is_audited_when_scaled_to_fit(tmp_path):
+    source = tmp_path / "overflow.typ"
+    source.write_text(
+        "#set page(width: 140pt, height: 350pt, margin: 20pt)\n"
+        "= Fixed grid\n"
+        "#grid(columns: (50pt, 150pt), [First], [Second])\n",
+        encoding="utf-8",
+    )
+    result = convert(source)
+    assert result.audit["warnings"] == [
+        "A fixed-width table was scaled to fit the available text width."
+    ]
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    [table] = document.iterfind(f".//{W}tbl")
+    assert table.find(f"{W}tblPr/{W}tblW").get(f"{W}w") == "2000"
     assert [column.get(f"{W}w") for column in table.iterfind(f"{W}tblGrid/{W}gridCol")] == [
-        "600",
-        "1400",
+        "500",
+        "1500",
     ]

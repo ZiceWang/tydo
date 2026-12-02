@@ -276,6 +276,8 @@ def _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, wa
 
 
 def group_figures(doc, figures, xlxb):
+    for record in figures:
+        record["members"] = [node for node in record["members"] if node.getparent() is not None]
     figure_nodes = {n for record in figures for n in record["members"]}
     for record in figures:
         # Join a table with its caption, but never chain every row of a long table.

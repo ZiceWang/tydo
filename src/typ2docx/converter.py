@@ -19,7 +19,7 @@ from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
 from ._source import compile_html, inspect_source
 from ._svg_html import image_widths, parse_typst_html
-from ._tables import format_tables
+from ._tables import apply_fixed_grid_widths, format_tables
 from ._toolchain import resolve_tool
 from .model import (
     ConfigurationError,
@@ -150,6 +150,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
     }
     _styles.format_headings(doc, heading_config, heading_spacing, general, xlxb)
     has_explicit_front = apply_semantic_blocks(body, semantic, cfg.style)
+    apply_fixed_grid_widths(semantic["blocks"])
     front = _styles.format_front(doc, has_explicit_front, general)
     geometry = layout["applied_mm"]
     margins = geometry["margins"]
@@ -181,7 +182,15 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
     )
     caption_refs = _figures.restore_captions(body, figures)
     table_count = format_tables(
-        doc, equation_tables, wide_nodes, assignment_roles, full_mm, column_mm, general, xlxb
+        doc,
+        equation_tables,
+        wide_nodes,
+        assignment_roles,
+        full_mm,
+        column_mm,
+        general,
+        xlxb,
+        prepared.warnings,
     )
     _figures.fit_pictures(
         doc,

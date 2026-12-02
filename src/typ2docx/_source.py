@@ -231,7 +231,7 @@ def recover_html_layout(
 }"""
     if try_grids:
         probe += """
-#show grid: it => {
+#show grid: it => context {
   let n = it.columns.len()
   let cells = it.children
   let fractional = it.columns.all(x => type(x) == fraction and x / 1fr > 0)
@@ -239,8 +239,12 @@ def recover_html_layout(
     n > 0 and it.columns.all(x => type(x) == relative and x.ratio > 0% and x.length == 0pt) and
     it.columns.map(x => x.ratio).sum() <= 100%
   )
+  let fixed-widths = if it.columns.all(x => type(x) == relative and x.ratio == 0%) {
+    it.columns.map(x => x.length.to-absolute().pt())
+  } else { () }
+  let fixed = fixed-widths.len() > 0 and fixed-widths.all(x => x >= 0.05)
   let suitable = (
-    n > 0 and (fractional or percentage or it.columns.all(x => x == auto)) and cells.len() > 0 and
+    n > 0 and (fractional or percentage or fixed or it.columns.all(x => x == auto)) and cells.len() > 0 and
     cells.all(c => {
       let fields = c.fields()
       (c.func() == grid.cell and fields.at("x", default: auto) == auto and
@@ -262,7 +266,9 @@ def recover_html_layout(
     }
     let missing = calc.rem(n - calc.rem(cells.len(), n), n)
     let bodies = cells.map(c => c.body) + ([],) * missing
-    html.elem("div", attrs: ("data-tw-auto-break": "grid"),
+    let attrs = ("data-tw-auto-break": "grid")
+    if fixed { attrs.insert("data-tw-grid-pt", fixed-widths.map(str).join(",")) }
+    html.elem("div", attrs: attrs,
       html.elem("table", tracks + html.elem("tbody",
         bodies.chunks(n).map(row =>
           html.elem("tr", row.map(body => html.elem("td", body)).sum())
@@ -340,6 +346,8 @@ def recover_html_layout(
             mark.set("data-tw", kind)
         elif kind == "grid":
             counts["grid"] += 1
+            if "data-tw-grid-pt" in mark.attrib:
+                mark.set("data-tw", "fixed-grid")
         else:
             counts[kind] += 1
             mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")

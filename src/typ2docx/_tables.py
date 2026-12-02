@@ -10,8 +10,23 @@ from ._xml import W as NS
 from ._xml import element as el
 
 
+def apply_fixed_grid_widths(blocks):
+    """Restore evaluated grid track sizes after Pandoc has built the Word table."""
+    for block in blocks:
+        if "grid_points" not in block:
+            continue
+        [table] = [node for node in block["members"] if node.tag == qn("w:tbl")]
+        columns = table.findall("w:tblGrid/w:gridCol", NS)
+        points = block["grid_points"]
+        width = table.find("w:tblPr/w:tblW", NS)
+        width.set(qn("w:type"), "dxa")
+        width.set(qn("w:w"), str(round(sum(points) * 20)))
+        for col, size in zip(columns, points, strict=True):
+            col.set(qn("w:w"), str(round(size * 20)))
+
+
 def format_tables(
-    doc, equation_tables, wide_nodes, assignment_roles, full_mm, column_mm, general, xlxb
+    doc, equation_tables, wide_nodes, assignment_roles, full_mm, column_mm, general, xlxb, warnings
 ):
     # Native data tables, figure sizes and caption grouping.
     data_tables = 0
@@ -35,6 +50,7 @@ def format_tables(
         assignment_role = assignment_roles.get(table._tbl)
         pr = table._tbl.tblPr
         tw = pr.find(qn("w:tblW"))
+        width_unit = tw.get(qn("w:type"))
         grid_widths = [col.width or 0 for col in table.columns]
         if assignment_role == "cover-page" and count == 2:
             table_width = 160 * 0.82
@@ -47,12 +63,18 @@ def format_tables(
         elif not general and count in (2, 3) and table._tbl not in wide_nodes:
             base = [31, 27, 25.5] if count == 3 else [48, 35.5]
             widths = [w * table_width / 83.5 for w in base]
-        elif general and tw.get(qn("w:type")) == "pct" and all(grid_widths):
-            # Pandoc writes the overall share in fiftieths of a percent. Resolve
-            # it against the current Word column or explicitly wide section.
+        elif general and width_unit in ("pct", "dxa") and all(grid_widths):
             preferred = int(tw.get(qn("w:w")))
-            if 0 < preferred < 5000:
-                table_width *= preferred / 5000
+            if width_unit == "pct":
+                if 0 < preferred < 5000:
+                    table_width *= preferred / 5000
+            elif preferred > 0:
+                preferred_mm = preferred * 25.4 / 1440
+                if preferred > round(table_width * 1440 / 25.4):
+                    warnings.append(
+                        "A fixed-width table was scaled to fit the available text width."
+                    )
+                table_width = min(table_width, preferred_mm)
             total = sum(grid_widths)
             widths = [table_width * width / total for width in grid_widths]
         else:
