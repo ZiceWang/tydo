@@ -29,6 +29,9 @@ def convert(source, target, *args):
     )
     if result.returncode:
         raise AssertionError(result.stderr)
+    summary = json.loads(result.stdout)
+    assert Path(summary["output"]) == target.resolve()
+    assert Path(summary["report"]) == target.with_suffix(".audit.json").resolve()
     with ZipFile(target) as z:
         xml = E.fromstring(z.read("word/document.xml"))
     report = json.loads(target.with_suffix(".audit.json").read_text(encoding="utf-8"))

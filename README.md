@@ -23,8 +23,10 @@ On Windows, the command also checks `%LOCALAPPDATA%\typ2docx\bin` when no
 suitable executable is on PATH. The wheel does not include either executable.
 
 Without `-o`, the output is written beside the source as `NAME-editable.docx`,
-with an adjacent `NAME-editable.audit.json`. The CLI prints a JSON summary
-to stdout. Strict mode rejects known losses before overwriting an existing DOCX.
+with an adjacent `NAME-editable.audit.json`. In a terminal, the CLI shows
+conversion progress and the output paths. Piped or redirected output is JSON,
+and `--json` selects it explicitly. Conversion notices go to stderr.
+Strict mode rejects known losses before overwriting an existing DOCX.
 
 ## Python API
 
