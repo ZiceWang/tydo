@@ -22,28 +22,35 @@ and formatting for the supported subset.
 Each export includes an audit of known approximations and unsupported
 features. Word reflows the document, so line breaks, page breaks, and float
 positions can differ from Typst.
-See the [support matrix](SUPPORT.md) for coverage and limitations.
+See the [support matrix](https://github.com/ZiceWang/tydo/blob/main/SUPPORT.md) for coverage and limitations.
 
 ## Quick start
 
-Install Python 3.12+, uv, Typst 0.15.1+, and Pandoc 3.14+. With Typst and
-Pandoc on `PATH`, run this from the repository root.
+Install Python 3.12+, Typst 0.15.1+, and Pandoc 3.14+. With Typst and Pandoc on
+`PATH`, install `tydo` from PyPI:
+
+```sh
+uv tool install tydo
+# or: pip install tydo
+tydo paper.typ -o draft.docx
+```
+
+Or install from a local checkout:
 
 ```sh
 uv tool install .
 tydo examples/paper-features.typ -o work/paper-features.docx
 ```
 
-The example writes a DOCX and an adjacent `.audit.json`. For your own project,
-pass its entry file. Without `-o`, `tydo paper.typ` writes
-`paper-editable.docx` beside the source. Pass `--strict` to stop before writing
-if a known conversion loss is reported. Interactive terminals show a summary.
-Pipes and redirects receive JSON, and `--json` selects JSON explicitly.
-See `tydo --help` for options.
+The command writes a DOCX and an adjacent `.audit.json`. Without `-o`,
+`tydo paper.typ` writes `paper-editable.docx` beside the source. Pass
+`--strict` to stop before writing if a known conversion loss is reported.
+Interactive terminals show a summary. Pipes and redirects receive JSON, and
+`--json` selects JSON explicitly. See `tydo --help` for options.
 
 Typst resolves imports and assets relative to the project. Use `--root` to
 set the project root, and `--typst` or `--pandoc` to override the executable
-paths. See [configuration](SUPPORT.md#configuration) for template overrides
+paths. See [configuration](https://github.com/ZiceWang/tydo/blob/main/SUPPORT.md#configuration) for template overrides
 and tool discovery.
 
 ## Python API
@@ -57,14 +64,14 @@ print(result.output, result.report)
 
 ## Examples and tests
 
-- [Two-column paper](examples/paper-features.typ) with wide figures and tables,
+- [Two-column paper](https://github.com/ZiceWang/tydo/blob/main/examples/paper-features.typ) with wide figures and tables,
   editable equations, and footnotes.
-- [Font gallery](examples/font-gallery.typ) with Latin and CJK type specimens.
-- [Stress test](examples/stress.typ) with long tables, merged cells, and mixed
+- [Font gallery](https://github.com/ZiceWang/tydo/blob/main/examples/font-gallery.typ) with Latin and CJK type specimens.
+- [Stress test](https://github.com/ZiceWang/tydo/blob/main/examples/stress.typ) with long tables, merged cells, and mixed
   column layouts.
 
 Run `uv sync --locked`, `uv run ruff check`, and `uv run pytest` from the checkout.
 
 ## License
 
-[MIT](LICENSE).
+[MIT](https://github.com/ZiceWang/tydo/blob/main/LICENSE).
