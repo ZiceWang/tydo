@@ -16,6 +16,7 @@ from ._drawings import (
     drawing_rules,
     unwrap_drawing_images,
 )
+from ._fonts import FONT_MARKERS, FONT_RULE, normalize_font_probe_math
 from ._html import discard_unused_math_styles
 from ._svg_html import parse_typst_html
 from .model import ConversionError
@@ -173,6 +174,7 @@ def recover_html_layout(
     typst,
     include_optional=True,
     include_drawings=True,
+    include_fonts=False,
 ):
     """Replay a small layout subset and verify that existing HTML is unchanged."""
     ignored = {f"{name} was ignored during HTML export" for name in ("pagebreak", "colbreak")}
@@ -194,11 +196,11 @@ def recover_html_layout(
     ]
     ignored.update(f"{name} was ignored during HTML export" for name in drawings)
     counts = dict(page=0, column=0, grid=0, alignment=0, drawing=0)
-    if not any(d["message"] in ignored for d in diagnostics):
+    if not include_fonts and not any(d["message"] in ignored for d in diagnostics):
         return tree, counts, None
 
     def rejected(reason):
-        if drawings or try_grids or try_alignment:
+        if include_fonts or drawings or try_grids or try_alignment:
             fallback, recovered, other = recover_html_layout(
                 tree,
                 diagnostics,
@@ -208,8 +210,9 @@ def recover_html_layout(
                 output,
                 columns,
                 typst=typst,
-                include_optional=include_optional if drawings else False,
-                include_drawings=False,
+                include_optional=include_optional if include_fonts or drawings else False,
+                include_drawings=include_drawings if include_fonts else False,
+                include_fonts=False,
             )
             return fallback, recovered, f"{reason} {other}" if other else reason
         return tree, counts, reason
@@ -225,6 +228,7 @@ def recover_html_layout(
 #let tw-inline(c) = {
   if c.func() == text or repr(c.func()) in ("space", "linebreak") { true }
   else if c.func() in (strong, emph) { tw-inline(c.body) }
+  else if repr(c.func()) == "styled" { tw-inline(c.fields().child) }
   else if c.func() == math.equation { c.fields().at("block", default: true) == false and not c.has("label") }
   else if repr(c.func()) == "sequence" { c.children.all(tw-inline) }
   else { false }
@@ -321,6 +325,8 @@ def recover_html_layout(
 }"""
     if drawings:
         probe += "\n" + drawing_rules(drawings)
+    if include_fonts:
+        probe += "\n" + FONT_RULE
     command = [
         typst,
         "compile",
@@ -360,14 +366,20 @@ def recover_html_layout(
     stripped = copy.deepcopy(candidate)
     marks = stripped.xpath("//*[@data-tw-auto-break]")
     drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
-    if not marks and not drawing_marks and not unsupported:
+    font_marks = stripped.xpath(FONT_MARKERS) if include_fonts else []
+    if not marks and not drawing_marks and not font_marks and not unsupported:
         return tree, counts, None
     for mark in marks:
         mark.drop_tree()
+    for span in font_marks:
+        span.drop_tag()
+    baseline = copy.deepcopy(tree)
+    if include_fonts:
+        normalize_font_probe_math(baseline)
+        normalize_font_probe_math(stripped)
     if drawing_marks:
-        matches = drawing_replay_matches(tree, stripped)
+        matches = drawing_replay_matches(baseline, stripped)
     else:
-        baseline = copy.deepcopy(tree)
         discard_unused_math_styles(baseline)
         discard_unused_math_styles(stripped)
         matches = html.tostring(stripped) == html.tostring(baseline)

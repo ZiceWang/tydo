@@ -33,6 +33,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
             temporary / "layout.html",
             cfg.columns or source_columns,
             typst=cfg.typst,
+            include_fonts=True,
         )
         if replay_issue:
             layout["issues"].append(dict(feature="html-layout", reason=replay_issue))
@@ -72,7 +73,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
     )
     if general:
         layout["not_transferred"] = [
-            "Typst fonts, run sizes, or paragraph spacing that have no semantic HTML equivalent.",
+            "Typst font fallback and shaping, unsupported run sizes, and paragraph spacing.",
             "Automatic line wrapping, page boundaries, column balancing, and float positions.",
         ]
         layout["approximations"] = []

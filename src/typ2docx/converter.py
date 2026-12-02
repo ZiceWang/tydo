@@ -13,6 +13,7 @@ from docx.document import Document as WordDocument
 from lxml import html
 
 from . import _equations, _figures, _html, _sections, _styles
+from ._fonts import apply_font_styles, prepare_font_styles
 from ._media import prepare_picture_media
 from ._package import build_report, save_stable_docx
 from ._prepare import resolve_layout
@@ -40,6 +41,7 @@ class PreparedDocument:
     semantic: dict[str, Any]
     source_info: dict[str, Any]
     picture_widths: dict[str, list[str | None]]
+    font_audit: dict[str, Any]
     numbering: dict
     equation_markers: dict
     equation_parens: dict
@@ -65,6 +67,8 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
     )
 
     warnings = []
+    font_audit = prepare_font_styles(tree)
+    font_audit["enabled"] = cfg.style == "general"
     _html.prepare_standard_blocks(tree, cfg.style == "general")
     _html.prepare_footnotes(tree)
     semantic = _html.prepare_semantic_blocks(tree)
@@ -118,6 +122,7 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
         semantic,
         source_info,
         picture_widths,
+        font_audit,
         {"_" + key: value for key, value in numbering.items()},
         markers,
         {"_" + key: value for key, value in parens.items()},
@@ -228,6 +233,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         general,
     )
     _styles.configure_word_defaults(doc, body)
+    apply_font_styles(doc, prepared.font_audit)
     metadata = next(iter(prepared.source_info["document"]), {})
     doc.core_properties.title = metadata.get("title") or (front[0].text if front else source.stem)
     authors = metadata.get("author") or []
@@ -246,6 +252,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
     )
     audit["layout"] = layout
     audit["media"] = prepared.media
+    audit["fonts"] = prepared.font_audit
     unmapped = [item for item in prepared.typst_diagnostics if item["status"] == "unmapped"]
     losses = [
         *(
