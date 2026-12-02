@@ -25,7 +25,7 @@ def W(key):
 
 def convert(source, target, *args):
     result = subprocess.run(
-        [sys.executable, "-m", "typ2docx", "--input", str(source), "--output", str(target), *args],
+        [sys.executable, "-m", "tydo", "--input", str(source), "--output", str(target), *args],
         capture_output=True,
         encoding="utf-8",
     )
@@ -48,7 +48,7 @@ def fields(xml):
 def test_cli_color_modes_keep_the_same_help_text():
     def help_output(*options):
         return subprocess.check_output(
-            [sys.executable, "-m", "typ2docx", "--help", *options],
+            [sys.executable, "-m", "tydo", "--help", *options],
             env={**os.environ, "NO_COLOR": "1", "TERM": "dumb"},
             encoding="utf-8",
         )
@@ -403,7 +403,7 @@ def test_layout_loss_diagnostics(tmp_path):
         [
             sys.executable,
             "-m",
-            "typ2docx",
+            "tydo",
             "--input",
             str(loss_src),
             "--output",

@@ -48,21 +48,21 @@ def _console(file: TextIO, color: str) -> Console:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="typ2docx",
+        prog="tydo",
         usage="%(prog)s (SOURCE | --input SOURCE) [-o FILE] [options]",
         description="Convert a Typst document to editable Word.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         add_help=False,
         epilog=(
             "Examples:\n"
-            "  typ2docx paper.typ\n"
-            "  typ2docx paper/main.typ --root . -o draft.docx --strict\n"
-            "  typ2docx paper.typ --json"
+            "  tydo paper.typ\n"
+            "  tydo paper/main.typ --root . -o draft.docx --strict\n"
+            "  tydo paper.typ --json"
         ),
     )
     parser.add_argument("source", type=Path, nargs="?", metavar="SOURCE", help="Entry .typ file")
     parser.add_argument("-h", "--help", action="store_true", help="Show this help and exit")
-    parser.add_argument("--version", action="version", version=f"%(prog)s {version('typ2docx')}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {version('tydo')}")
     parser.add_argument(
         "--color",
         choices=("auto", "always", "never"),
@@ -127,7 +127,7 @@ def _print_help(parser: argparse.ArgumentParser, console: Console) -> None:
     help_text = Text(parser.format_help().rstrip("\n"))
     help_text.highlight_regex(r"(?m)^(?:usage:|[^\s:\n][^:\n]*:$)", "accent")
     help_text.highlight_regex(r"(?<!\S)-{1,2}[a-z][a-z-]*\b", "option")
-    help_text.highlight_regex(r"\btyp2docx\b", "accent")
+    help_text.highlight_regex(r"\btydo\b", "accent")
     console.print(help_text, soft_wrap=True)
 
 
@@ -172,7 +172,7 @@ def _print_result(console: Console, result: ConversionResult, elapsed: float, no
     console.print(
         Panel(
             Group(heading, Text(), files, Text(), stats),
-            title=Text("typ2docx", style="accent"),
+            title=Text("tydo", style="accent"),
             title_align="left",
             border_style="frame",
             padding=(1, 2),
@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(str(exc))
     except (ConversionError, OSError) as exc:
         if diagnostics is None:
-            print(f"typ2docx: {exc}", file=sys.stderr)
+            print(f"tydo: {exc}", file=sys.stderr)
         else:
             diagnostics.print(Text(" Conversion stopped ", style="failure"))
             diagnostics.print(Text(str(exc)))

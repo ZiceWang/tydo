@@ -1,4 +1,4 @@
-#set document(title: "字体样张", date: none)
+#set document(title: "Font Gallery", date: none)
 #set page(paper: "a4", margin: (x: 22mm, y: 20mm), numbering: "1")
 #set text(
   font: ((name: "Georgia", covers: "latin-in-cjk"), "Microsoft YaHei"),
@@ -7,6 +7,7 @@
   size: 11pt,
 )
 
+// Keep the native family names and sample strings as CJK font specimens.
 #let chinese = (
   ("宋体", "SimSun"),
   ("新宋体", "NSimSun"),
@@ -27,15 +28,15 @@
   columns: (1fr, 2fr),
   inset: (x: 5pt, y: 7pt),
   stroke: (top: 0.45pt + luma(210), bottom: 0.45pt + luma(210)),
-  grid.header([字体], [样文]),
+  grid.header([Font], [Sample]),
   ..rows.map(((label, family)) => (label, text(font: family, sample))).flatten(),
 )
 
-#title[字体样张]
+#title[Font Gallery]
 
-= 中文字体
+= Chinese Fonts
 
-每行使用同一段样文，对照笔画、字面和标点。
+Each row uses the same sample so you can compare strokes, glyph shapes, and punctuation.
 
 #sheet(
   chinese.map(((label, family)) => ([*#label* #linebreak() #family], family)),
@@ -44,9 +45,9 @@
 
 #pagebreak()
 
-= 西文字体
+= Latin Fonts
 
-用同一段英文、数字和形近字符对照衬线、无衬线与等宽字体。
+Compare serif, sans-serif, and monospaced faces using the same text, numbers, and look-alike characters.
 
 #sheet(
   latin.map(family => ([*#family*], family)),
@@ -55,32 +56,32 @@
 
 #pagebreak()
 
-= 混排与函数换字体
+= Mixed Scripts and Font Functions
 
-== 同一段指定中西文字体
+== Font Pairs in One Paragraph
 
 #text(font: ((name: "Georgia", covers: "latin-in-cjk"), "KaiTi"))[
-  楷体搭配 Georgia。清风拂过山间，Sphinx of black quartz，编号 A-0123。
+  Georgia for Latin and KaiTi for CJK. 清风拂过山间，Sphinx of black quartz, reference A-0123.
 ]
 
-== 局部换字体
+== Local Font Changes
 
 #let in-font(family, content) = text(font: family, content)
 
-订单号 #in-font("Cascadia Code")[A-10O1] 采用等宽字，状态
-#in-font("SimHei")[*已核验*] 采用黑体，备注 #in-font("FangSong")[请保留原件] 采用仿宋。
+The order ID #in-font("Cascadia Code")[A-10O1] uses a monospaced font. The status
+#in-font("SimHei")[*已核验*] uses SimHei, and the note #in-font("FangSong")[请保留原件] uses FangSong.
 
-== 网格单元格
+== Fonts in Grid Cells
 
 #grid(
   columns: (35%, 1fr),
   row-gutter: 5pt,
-  [资产编号], in-font("Consolas")[A1L0-O102],
-  [登记说明], in-font("KaiTi")[清风拂过山间，松影落在纸上。],
+  [Asset ID], in-font("Consolas")[A1L0-O102],
+  [Description], in-font("KaiTi")[清风拂过山间，松影落在纸上。],
 )
 
-== 候选字体与缺字
+== Font Fallback and Missing Glyphs
 
 #text(font: ("Georgia", "SimHei"))[Georgia 0123，黑体中文。]
 
-这行使用普通候选字体列表。导出到 Word 后保留首选字体，缺字由 Word 选用替代字体。
+This line uses an ordinary font fallback list. The exported DOCX keeps the primary font, and Word chooses a fallback for missing glyphs.

@@ -72,7 +72,7 @@ def build_report(
 
 def save_stable_docx(doc, output):
     """Write the completed package with stable ZIP order and timestamps."""
-    with tempfile.TemporaryDirectory(prefix=".typst-docx-", dir=output.parent) as directory:
+    with tempfile.TemporaryDirectory(prefix=".tydo-", dir=output.parent) as directory:
         raw = Path(directory) / "raw.docx"
         stable = Path(directory) / "output.docx"
         doc.save(raw)

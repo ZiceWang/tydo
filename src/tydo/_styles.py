@@ -295,10 +295,11 @@ def format_headings(doc, heading_cfg, heading_spacing, general, xlxb):
 def format_front(doc, has_explicit_front, general):
     paras = doc.paragraphs
     front = []
+    summary_labels = ("Abstract.", "Keywords", "摘要", "摘　要", "关键词", "分类号")
     if not general and not has_explicit_front:
         for p in paras:
             if p.style.name == "Heading 1" or p.text.startswith(
-                ("摘要", "摘　要", "关键词", "分类号", "TWFIGSTART", "TWSECSTART")
+                (*summary_labels, "TWFIGSTART", "TWSECSTART")
             ):
                 break
             if p.text.strip():
@@ -311,7 +312,7 @@ def format_front(doc, has_explicit_front, general):
         if front:
             front[0].paragraph_format.space_after = Pt(7)
     for p in paras:
-        if not general and p.text.startswith(("摘要", "摘　要", "关键词", "分类号", "Keywords")):
+        if not general and p.text.startswith(summary_labels):
             p.paragraph_format.first_line_indent = Pt(0)
     return front
 

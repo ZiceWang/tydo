@@ -246,7 +246,7 @@ wheels = [
 ]
 
 [[package]]
-name = "typ2docx"
+name = "tydo"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

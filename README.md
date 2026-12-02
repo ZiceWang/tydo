@@ -1,61 +1,70 @@
-# typ2docx
+# tydo
 
-Convert a Typst project to editable Word. The default command derives the
-supported layout from the source. The adjacent JSON audit records what was
-preserved, approximated, or left unmapped.
+Convert Typst projects to editable Word documents.
 
-## Install and use
+## Why another Typst-to-DOCX converter?
 
-Requires Python 3.12 or newer, Typst 0.15.1 or newer, and Pandoc 3.14 or newer.
-Install from this checkout with uv:
+I built this for my own papers. The converters I found covered only part of
+what I needed for Word review. I wanted two-column layouts, editable equations
+and grids, and working cross-references, including in documents assembled
+with custom Typst functions.
 
-```powershell
-uv tool install I:/typ2docx
-typ2docx .\main.typ
-typ2docx .\paper\main.typ --root . -o .\paper\main.docx
-typ2docx .\main.typ --strict
+The earlier `sghng/typ2docx` used a PDF-to-Word pipeline with a separate pass
+for equations. It focused on preserving math for academic submissions, and
+its repository is now archived. [Project README](https://github.com/sghng/typ2docx#readme)
+
+I wanted to start from first principles. Let Typst evaluate the source,
+then ask which parts Word can represent natively. This converter combines
+Typst's HTML with evaluated layout and text properties. Pandoc writes the
+initial DOCX, and `tydo` adds Word sections, numbering, cross-references,
+and formatting for the supported subset.
+
+Each export includes an audit of known approximations and unsupported
+features. Word reflows the document, so line breaks, page breaks, and float
+positions can differ from Typst.
+See the [support matrix](SUPPORT.md) for coverage and limitations.
+
+## Quick start
+
+Install Python 3.12+, uv, Typst 0.15.1+, and Pandoc 3.14+. With Typst and
+Pandoc on `PATH`, run this from the repository root.
+
+```sh
+uv tool install .
+tydo examples/paper-features.typ -o work/paper-features.docx
 ```
 
-Run from any directory. Relative paths are resolved from the working directory.
-Typst resolves imports and assets from the source project. Use `--typst` or
-`--pandoc` (or `TYP2DOCX_TYPST` and `TYP2DOCX_PANDOC`) to select executables.
-On Windows, the command also checks `%LOCALAPPDATA%\typ2docx\bin` when no
-suitable executable is on PATH. The wheel does not include either executable.
+The example writes a DOCX and an adjacent `.audit.json`. For your own project,
+pass its entry file. Without `-o`, `tydo paper.typ` writes
+`paper-editable.docx` beside the source. Pass `--strict` to stop before writing
+if a known conversion loss is reported. Interactive terminals show a summary.
+Pipes and redirects receive JSON, and `--json` selects JSON explicitly.
+See `tydo --help` for options.
 
-Without `-o`, the output is written beside the source as `NAME-editable.docx`,
-with an adjacent `NAME-editable.audit.json`. In a terminal, the CLI shows
-conversion progress and the output paths. Piped or redirected output is JSON,
-and `--json` selects it explicitly. Conversion notices go to stderr.
-Terminal colors are automatic. Use `--color always` to force them, or
-`--color never` to turn them off.
-Strict mode rejects known losses before overwriting an existing DOCX.
+Typst resolves imports and assets relative to the project. Use `--root` to
+set the project root, and `--typst` or `--pandoc` to override the executable
+paths. See [configuration](SUPPORT.md#configuration) for template overrides
+and tool discovery.
 
 ## Python API
 
 ```python
-from typ2docx import ConversionOptions, convert
+from tydo import ConversionOptions, convert
 
-result = convert("main.typ", "main.docx", options=ConversionOptions(strict=True))
-print(result.output, result.audit["layout"])
+result = convert("paper.typ", "draft.docx", options=ConversionOptions(strict=True))
+print(result.output, result.report)
 ```
 
-`StrictConversionError.audit` contains the audit for a rejected conversion.
-Each call uses its own temporary files and does not change the working directory.
+## Examples and tests
 
-## Development
+- [Two-column paper](examples/paper-features.typ) with wide figures and tables,
+  editable equations, and footnotes.
+- [Font gallery](examples/font-gallery.typ) with Latin and CJK type specimens.
+- [Stress test](examples/stress.typ) with long tables, merged cells, and mixed
+  column layouts.
 
-Run `uv sync`, `uv run ruff check`, and `uv run pytest`. See the
-[support matrix and limitations](SUPPORT.md).
+Run `uv sync --locked`, `uv run ruff check`, and `uv run pytest` from the checkout.
 
-```powershell
-uv run typ2docx examples/stress.typ --typst-input rows=480 -o work/stress.docx --strict
-uv run typ2docx examples/stress.typ --typst-input mode=edge -o work/edge.docx
-uv run typ2docx examples/font-gallery.typ -o work/font-gallery.docx --strict
-```
+## License
 
-The [font gallery](examples/font-gallery.typ) uses installed font families and shows
-CJK and Latin specimens, script-specific fonts, inline changes, and editable grid cells.
-
-The pipeline queries Typst's page layout and normalizes its HTML for Pandoc.
-It then restores native Word sections, equations, captions and references.
-The API, CLI, Typst probes, and Word transformations live in separate modules.
+[MIT](LICENSE).

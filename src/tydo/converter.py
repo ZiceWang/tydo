@@ -320,7 +320,7 @@ def convert(
     cfg.pandoc = resolve_tool("pandoc", cfg.pandoc, (3, 14, 0))
     custom_margin = cfg.margin_mm is not None
     try:
-        with TemporaryDirectory(prefix="typ2docx-") as work:
+        with TemporaryDirectory(prefix="tydo-") as work:
             prepared = _prepare(source, cfg, Path(work))
         return _finish(source, cfg, prepared, output, report_path, custom_margin)
     except ValueError as exc:

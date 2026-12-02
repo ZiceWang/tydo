@@ -23,14 +23,14 @@ def tool_version(executable: str) -> tuple[int, int, int]:
 
 
 def resolve_tool(name: str, requested: str | None, minimum: tuple[int, int, int]) -> str:
-    explicit = requested or os.environ.get(f"TYP2DOCX_{name.upper()}")
+    explicit = requested or os.environ.get(f"TYDO_{name.upper()}")
     if explicit:
         path = Path(explicit).expanduser()
         candidates = [str(path.resolve()) if path.is_file() else shutil.which(explicit)]
     else:
         candidates = [shutil.which(name)]
         if os.name == "nt" and (local := os.environ.get("LOCALAPPDATA")):
-            user_tool = Path(local) / "typ2docx" / "bin" / f"{name}.exe"
+            user_tool = Path(local) / "tydo" / "bin" / f"{name}.exe"
             if user_tool.is_file():
                 candidates.append(str(user_tool))
     found = []
@@ -44,5 +44,5 @@ def resolve_tool(name: str, requested: str | None, minimum: tuple[int, int, int]
     details = f" Found: {', '.join(found)}." if found else ""
     raise ConfigurationError(
         f"{name} {required} or newer is required.{details} "
-        f"Install it on PATH or set --{name} / TYP2DOCX_{name.upper()}."
+        f"Install it on PATH or set --{name} / TYDO_{name.upper()}."
     )

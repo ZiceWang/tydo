@@ -22,7 +22,7 @@
 
 = Reading order and inline structure <stress-start>
 
-正文测试。 *Bold*, _italic_, #underline[underline], #strike[strike],
+Body text. *Bold*, _italic_, #underline[underline], #strike[strike],
 #highlight[highlight], H#sub[2]O, x#super[2], and `inline-code`.
 #link(<stress-results>)[Jump to the final section].
 #link("https://typst.app/")[External link].

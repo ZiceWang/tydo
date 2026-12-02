@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import pytest
 from lxml import etree
 
-from typ2docx import ConversionOptions, convert
+from tydo import ConversionOptions, convert
 
 
 def test_svg_retains_vector_and_bitmap_relationships(tmp_path):
