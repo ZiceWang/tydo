@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tydo"
-version = "0.1.0"
+version = "0.1.1"
 description = "Convert Typst documents to editable Word files with a conversion audit"
 readme = "README.md"
 license = "MIT"
