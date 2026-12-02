@@ -108,3 +108,29 @@ def test_fixed_grid_overflow_is_audited_when_scaled_to_fit(tmp_path):
         "500",
         "1500",
     ]
+
+
+def test_grid_uses_native_spans_coordinates_and_repeated_header(tmp_path):
+    source = tmp_path / "merged-grid.typ"
+    source.write_text(
+        """#let report() = grid(columns: (1fr, 2fr, 1fr),
+  grid.header(grid.cell(colspan: 2)[Heading], [C]),
+  grid.cell(rowspan: 2)[Down], [E], [F],
+  grid.cell(x: 2, y: 2)[Placed],
+)
+= Merged grid
+#report()
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_grids"] == 1
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    [table] = document.iterfind(f".//{W}tbl")
+    header, first, second = table.iterfind(f"{W}tr")
+    assert header.find(f"{W}trPr/{W}tblHeader") is not None
+    assert header.find(f"{W}tc/{W}tcPr/{W}gridSpan").get(f"{W}val") == "2"
+    assert first.find(f"{W}tc/{W}tcPr/{W}vMerge").get(f"{W}val") == "restart"
+    assert second.find(f"{W}tc/{W}tcPr/{W}vMerge") is not None
+    assert ["".join(cell.itertext()) for cell in second.iterfind(f"{W}tc")] == ["", "", "Placed"]
