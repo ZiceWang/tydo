@@ -10,23 +10,57 @@ from ._xml import W as NS
 from ._xml import element as el
 
 
-def apply_fixed_grid_widths(blocks):
-    """Restore evaluated grid track sizes after Pandoc has built the Word table."""
+def collect_grid_tracks(blocks):
+    """Associate evaluated grid tracks with their native Word table."""
+    tables = {}
     for block in blocks:
-        if "grid_points" not in block:
+        if "grid_tracks" not in block:
             continue
         [table] = [node for node in block["members"] if node.tag == qn("w:tbl")]
-        columns = table.findall("w:tblGrid/w:gridCol", NS)
-        points = block["grid_points"]
-        width = table.find("w:tblPr/w:tblW", NS)
-        width.set(qn("w:type"), "dxa")
-        width.set(qn("w:w"), str(round(sum(points) * 20)))
-        for col, size in zip(columns, points, strict=True):
-            col.set(qn("w:w"), str(round(size * 20)))
+        tables[table] = block["grid_tracks"]
+    return tables
+
+
+def _resolve_grid_tracks(tracks, available_mm, warnings):
+    points_per_mm = 72 / 25.4
+    available = available_mm * points_per_mm
+    widths = [
+        ratio * available + points if kind == "relative" else points
+        for kind, ratio, points in tracks
+    ]
+    fractions = [ratio if kind == "fraction" else 0 for kind, ratio, _ in tracks]
+    total_fraction = sum(fractions)
+    remaining = available - sum(widths)
+    if remaining < -0.025 or (
+        total_fraction and remaining < 0.05 * sum(bool(x) for x in fractions)
+    ):
+        fixed = all(kind == "relative" and ratio == 0 for kind, ratio, _ in tracks)
+        warnings.append(
+            "A fixed-width table was scaled to fit the available text width."
+            if fixed
+            else "A mixed-width grid was scaled to fit the available text width."
+        )
+        widths = [width if not fraction else 0.05 for width, fraction in zip(widths, fractions)]
+        widths = [available * width / sum(widths) for width in widths]
+    elif total_fraction:
+        widths = [
+            width + remaining * fraction / total_fraction
+            for width, fraction in zip(widths, fractions)
+        ]
+    return [width / points_per_mm for width in widths]
 
 
 def format_tables(
-    doc, equation_tables, wide_nodes, assignment_roles, full_mm, column_mm, general, xlxb, warnings
+    doc,
+    equation_tables,
+    wide_nodes,
+    assignment_roles,
+    full_mm,
+    column_mm,
+    general,
+    xlxb,
+    warnings,
+    grid_tracks,
 ):
     # Native data tables, figure sizes and caption grouping.
     data_tables = 0
@@ -60,21 +94,18 @@ def format_tables(
             table_width = 160
             widths = [table_width * w / 5.4 for w in (0.9, 1.3, 3.2)]
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
+        elif tracks := grid_tracks.get(table._tbl):
+            if len(tracks) != count:
+                raise ValueError("Word grid column count differs from the evaluated Typst tracks.")
+            widths = _resolve_grid_tracks(tracks, table_width, warnings)
+            table_width = sum(widths)
         elif not general and count in (2, 3) and table._tbl not in wide_nodes:
             base = [31, 27, 25.5] if count == 3 else [48, 35.5]
             widths = [w * table_width / 83.5 for w in base]
-        elif general and width_unit in ("pct", "dxa") and all(grid_widths):
+        elif general and width_unit == "pct" and all(grid_widths):
             preferred = int(tw.get(qn("w:w")))
-            if width_unit == "pct":
-                if 0 < preferred < 5000:
-                    table_width *= preferred / 5000
-            elif preferred > 0:
-                preferred_mm = preferred * 25.4 / 1440
-                if preferred > round(table_width * 1440 / 25.4):
-                    warnings.append(
-                        "A fixed-width table was scaled to fit the available text width."
-                    )
-                table_width = min(table_width, preferred_mm)
+            if 0 < preferred < 5000:
+                table_width *= preferred / 5000
             total = sum(grid_widths)
             widths = [table_width * width / total for width in grid_widths]
         else:

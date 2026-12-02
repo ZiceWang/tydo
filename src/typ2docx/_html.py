@@ -1,6 +1,7 @@
 """Normalize Typst HTML before handing it to Pandoc."""
 
 import copy
+import json
 
 from lxml import html
 
@@ -123,10 +124,8 @@ def prepare_semantic_blocks(tree):
             node.addprevious(before)
             node.addnext(after)
             block = dict(index=blk_i, start=start, end=end, role=role)
-            if role == "fixed-grid" and "data-tw-grid-pt" in node.attrib:
-                block["grid_points"] = [
-                    float(value) for value in node.attrib.pop("data-tw-grid-pt").split(",")
-                ]
+            if role == "sized-grid" and "data-tw-grid-tracks" in node.attrib:
+                block["grid_tracks"] = json.loads(node.attrib.pop("data-tw-grid-tracks"))
             blocks.append(block)
     return dict(sections=sections, blocks=blocks, flow_breaks=flow_breaks, journal=journal)
 

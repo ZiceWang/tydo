@@ -134,3 +134,31 @@ def test_grid_uses_native_spans_coordinates_and_repeated_header(tmp_path):
     assert first.find(f"{W}tc/{W}tcPr/{W}vMerge").get(f"{W}val") == "restart"
     assert second.find(f"{W}tc/{W}tcPr/{W}vMerge") is not None
     assert ["".join(cell.itertext()) for cell in second.iterfind(f"{W}tc")] == ["", "", "Placed"]
+
+
+def test_grid_mixes_fixed_percentage_fractional_and_auto_tracks(tmp_path):
+    source = tmp_path / "mixed-grid.typ"
+    source.write_text(
+        """#set page(width: 240pt, height: 350pt, margin: 20pt)
+= Mixed widths
+#grid(columns: (30pt, 25%, 1fr, 2fr), [Fixed], [Share], [One], [Two])
+
+#grid(columns: (20pt, auto, 1fr), [Fixed], [X], [Rest])
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["layout"]["recovered_grids"] == 2
+    assert any(
+        "Auto tracks are estimated" in note for note in result.audit["layout"]["approximations"]
+    )
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+    widths = [
+        [int(column.get(f"{W}w")) for column in table.iterfind(f"{W}tblGrid/{W}gridCol")]
+        for table in document.iterfind(f".//{W}tbl")
+    ]
+    assert widths[0] == [600, 1000, 800, 1600]
+    fixed, measured, flexible = widths[1]
+    assert fixed == 400 and 0 < measured < flexible
+    assert abs(sum(widths[1]) - 4000) <= 1

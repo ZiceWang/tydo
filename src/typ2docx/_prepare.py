@@ -86,8 +86,8 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
             )
         if recovered["grid"]:
             layout["approximations"].append(
-                "Simple grids use Word tables and retain fractional, percentage and fixed widths. Typst gaps, "
-                "row sizing, and cell decoration are not copied."
+                "Grids use Word tables with evaluated fixed, percentage, and fractional tracks. "
+                "Auto tracks are estimated; Typst gaps, row sizes, and cell decoration are not copied."
             )
     if recovered["drawing"]:
         layout.setdefault("approximations", []).append(

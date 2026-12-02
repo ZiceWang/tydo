@@ -240,6 +240,13 @@ def recover_html_layout(
   )
 }
 #let tw-simple-grid-cell(c) = c.func() == grid.cell and tw-inline(c.body)
+#let tw-unit-grid-cell(c) = {
+  let fields = c.fields()
+  (
+    fields.at("x", default: auto) == auto and fields.at("y", default: auto) == auto and
+    fields.at("colspan", default: 1) == 1 and fields.at("rowspan", default: 1) == 1
+  )
+}
 #show grid: it => context {
   let n = it.columns.len()
   let cells = it.children
@@ -261,8 +268,17 @@ def recover_html_layout(
     )
   }
   let body = if header { cells.slice(1) } else { cells }
+  let all-auto = it.columns.all(x => x == auto)
+  let mixed = not (all-auto or fractional or percentage or fixed) and it.columns.all(x => {
+    if x == auto { not header and body.all(tw-unit-grid-cell) }
+    else if type(x) == fraction { x / 1fr > 0 }
+    else if type(x) == relative {
+      let points = x.length.to-absolute().pt()
+      x.ratio >= 0% and points >= 0 and (x.ratio > 0% or points >= 0.05)
+    } else { false }
+  })
   let suitable = (
-    n > 0 and (fractional or percentage or fixed or it.columns.all(x => x == auto)) and cells.len() > 0 and
+    n > 0 and (fractional or percentage or fixed or all-auto or mixed) and cells.len() > 0 and
     suitable-header and body.all(tw-simple-grid-cell)
   )
   if suitable {
@@ -274,7 +290,22 @@ def recover_html_layout(
     } else { () }
     let attrs = ("data-tw-auto-break": "grid")
     if weights.len() > 0 { attrs.insert("data-tw-grid-percent", weights.map(str).join(",")) }
-    if fixed { attrs.insert("data-tw-grid-pt", fixed-widths.map(str).join(",")) }
+    if fixed or mixed {
+      let tracks = it.columns.enumerate().map(((index, track)) => {
+        if track == auto {
+          let widths = body.chunks(n).map(row => {
+            let cell = row.at(index, default: none)
+            if cell != none { measure(cell.body).width.pt() } else { 0 }
+          })
+          ("auto", 0, calc.max(0.05, ..widths))
+        } else if type(track) == fraction {
+          ("fraction", track / 1fr, 0)
+        } else {
+          ("relative", track.ratio / 100%, track.length.to-absolute().pt())
+        }
+      })
+      attrs.insert("data-tw-grid-tracks", json.encode(tracks))
+    }
     let items = body.map(tw-grid-cell)
     if header { items.insert(0, table.header(..cells.first().children.map(tw-grid-cell))) }
     html.elem("div", attrs: attrs, table(columns: n, inset: 0pt, stroke: none, ..items))
@@ -357,8 +388,8 @@ def recover_html_layout(
                 for weight in weights.split(","):
                     tracks.append(html.Element("col", style=f"width: {weight}%"))
                 table.insert(0, tracks)
-            if "data-tw-grid-pt" in mark.attrib:
-                mark.set("data-tw", "fixed-grid")
+            if "data-tw-grid-tracks" in mark.attrib:
+                mark.set("data-tw", "sized-grid")
         else:
             counts[kind] += 1
             mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")

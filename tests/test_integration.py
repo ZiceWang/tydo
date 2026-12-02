@@ -455,7 +455,7 @@ def test_edge_stress_fixture(tmp_path):
         stress_src, work / "edge.docx", "--typst-input", "mode=edge", "--typst-input", "rows=12"
     )
     assert edge_report["columns"] == ["4", "1", "4", "1", "4"]
-    assert edge_report["layout"]["recovered_grids"] == 3
+    assert edge_report["layout"]["recovered_grids"] == 4
     assert edge_report["layout"]["recovered_alignments"] == 1
     assert edge.xpath(
         '//w:p[contains(., "Right-aligned stress paragraph.")]/w:pPr/w:jc[@w:val="right"]',
@@ -479,5 +479,6 @@ def test_edge_stress_fixture(tmp_path):
     assert sum(d["message"].startswith("pagebreak") for d in lost) == 2
     assert sum(d["message"].startswith("grid") for d in lost) == 1
     assert sum(d["message"].startswith("align") for d in lost) == 1
-    assert not edge.xpath('//w:t[contains(., "Mixed first track")]', namespaces=NS)
+    assert edge.xpath('//w:tbl[.//w:t="Mixed A" and .//w:t="B"]', namespaces=NS)
+    assert not edge.xpath('//w:t[contains(., "Grid with footer")]', namespaces=NS)
     assert {issue["feature"] for issue in edge_report["layout"]["issues"]} == {"header"}
