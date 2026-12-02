@@ -26,6 +26,69 @@ TABLE_PROBE = """
   let hex = paint.to-hex()
   if hex.len() == 7 { (width, hex.slice(1)) } else { "unsupported" }
 }
+#let tw-hline-stroke(fields) = {
+  let s = fields.at("stroke", default: auto)
+  if s == auto { (1, "000000") } else { tw-border(s) }
+}
+#let tw-table-hlines(it) = {
+  let items = it.children
+  let n = items.len()
+  let seen-content = false
+  let out = ()
+  for (idx, child) in items.enumerate() {
+    let fn = child.func()
+    if fn == table.hline or fn == grid.hline {
+      let fields = child.fields()
+      let y = fields.at("y", default: auto)
+      let pos = fields.at("position", default: top)
+      let start = fields.at("start", default: 0)
+      let end = fields.at("end", default: none)
+      let stroke = tw-hline-stroke(fields)
+      let loc = if type(y) == int {
+        if pos == bottom { y + 1 } else { y }
+      } else if not seen-content {
+        "top"
+      } else if idx == n - 1 or items.slice(idx + 1).all(c => c.func() in (table.hline, table.vline, grid.hline, grid.vline)) {
+        "bottom"
+      } else if idx > 0 and items.at(idx - 1).func() in (table.header, grid.header) {
+        "after-header"
+      } else {
+        none
+      }
+      if loc != none and stroke != "unsupported" {
+        out.push((loc, stroke, start, end))
+      }
+    } else if fn == table.header or fn == grid.header {
+      seen-content = true
+      let hchildren = child.children
+      for (hidx, hchild) in hchildren.enumerate() {
+        if hchild.func() in (table.hline, grid.hline) {
+          let fields = hchild.fields()
+          let y = fields.at("y", default: auto)
+          let pos = fields.at("position", default: top)
+          let start = fields.at("start", default: 0)
+          let end = fields.at("end", default: none)
+          let stroke = tw-hline-stroke(fields)
+          let loc = if type(y) == int {
+            if pos == bottom { y + 1 } else { y }
+          } else if hidx == 0 {
+            "top"
+          } else if hidx == hchildren.len() - 1 {
+            "after-header"
+          } else {
+            none
+          }
+          if loc != none and stroke != "unsupported" {
+            out.push((loc, stroke, start, end))
+          }
+        }
+      }
+    } else if fn != table.vline and fn != grid.vline {
+      seen-content = true
+    }
+  }
+  out
+}
 #let tw-table-properties(it) = {
   let align = it.align
   let alignments = if type(align) == array { align } else { (align,) }
@@ -33,6 +96,7 @@ TABLE_PROBE = """
     inset: tw-sides-of(it.inset).map(tw-inset-pt),
     borders: tw-sides-of(it.stroke).map(tw-border),
     alignment: alignments.map(value => if type(value) == alignment or value == auto { repr(value) } else { none }),
+    hlines: tw-table-hlines(it),
   )
 }
 #let tw-native-tracks(columns) = {
@@ -77,7 +141,18 @@ def _word_border(side, stroke):
     return el(f"w:{side}", val="single", sz=max(2, min(96, round(points * 8))), color=color.upper())
 
 
-def style_table(table, properties):
+def _set_cell_border(cell, side, stroke):
+    cell_pr = cell._tc.get_or_add_tcPr()
+    borders = cell_pr.find(qn("w:tcBorders"))
+    if borders is None:
+        borders = el("w:tcBorders")
+        cell_pr.insert_element_before(borders, "w:shd", "w:tcMar", "w:vAlign")
+    if (old := borders.find(qn(f"w:{side}"))) is not None:
+        borders.remove(old)
+    borders.append(_word_border(side, stroke))
+
+
+def style_table(table, properties, *, row_count=0):
     table.alignment = WD_TABLE_ALIGNMENT.LEFT
     pr = table._tbl.tblPr
     for tag in ("w:tblBorders", "w:tblCellMar", "w:tblInd", "w:tblLook"):
@@ -109,17 +184,36 @@ def style_table(table, properties):
     pr.insert_element_before(margins, "w:tblLook")
 
     top, bottom, left, right = properties["borders"]
+    inside_h = bottom or top
+    inside_v = right or left
+    for loc, stroke, start, end in properties.get("hlines") or ():
+        if start == 0 and end is None:
+            if loc in ("top", 0):
+                top = stroke
+            elif loc == "bottom" or (isinstance(loc, int) and row_count and loc == row_count):
+                bottom = stroke
     borders = el("w:tblBorders")
     for side, stroke in zip(
         ("top", "left", "bottom", "right", "insideH", "insideV"),
-        (top, left, bottom, right, bottom or top, right or left),
+        (top, left, bottom, right, inside_h, inside_v),
         strict=True,
     ):
         borders.append(_word_border(side, stroke))
     pr.insert_element_before(borders, "w:tblLayout", "w:tblCellMar", "w:tblLook")
 
 
-def style_cell(cell, column, properties, *, header=False, cell_alignment=None):
+def style_cell(
+    cell,
+    column,
+    properties,
+    *,
+    header=False,
+    cell_alignment=None,
+    span=1,
+    row_index=None,
+    row_count=0,
+    is_last_header=False,
+):
     alignments = properties["alignment"]
     alignment = (
         cell_alignment
@@ -132,15 +226,22 @@ def style_cell(cell, column, properties, *, header=False, cell_alignment=None):
     cell.vertical_alignment = vertical
     if header:
         # Some renderers apply the reference document's header rule even with tblLook disabled.
-        cell_pr = cell._tc.get_or_add_tcPr()
-        borders = cell_pr.find(qn("w:tcBorders"))
-        if borders is None:
-            borders = el("w:tcBorders")
-            cell_pr.insert_element_before(borders, "w:shd", "w:tcMar", "w:vAlign")
-        if (old := borders.find(qn("w:bottom"))) is not None:
-            borders.remove(old)
         top, bottom, _, _ = properties["borders"]
-        borders.append(_word_border("bottom", bottom or top))
+        _set_cell_border(cell, "bottom", bottom or top)
+    for loc, stroke, start, end in properties.get("hlines") or ():
+        if column + span <= start or (end is not None and column >= end):
+            continue
+        partial = start > 0 or end is not None
+        if partial and row_index == 0 and loc in ("top", 0):
+            _set_cell_border(cell, "top", stroke)
+        elif partial and row_count and row_index == row_count - 1 and (
+            loc == "bottom" or loc == row_count
+        ):
+            _set_cell_border(cell, "bottom", stroke)
+        elif loc == "after-header" and is_last_header:
+            _set_cell_border(cell, "bottom", stroke)
+        elif isinstance(loc, int) and 0 < loc < row_count and row_index == loc - 1:
+            _set_cell_border(cell, "bottom", stroke)
     for paragraph in cell.paragraphs:
         if horizontal is not None or paragraph.alignment is None:
             paragraph.alignment = horizontal if horizontal is not None else WD_ALIGN_PARAGRAPH.LEFT

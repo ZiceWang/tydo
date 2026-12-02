@@ -4,6 +4,7 @@ from docx.oxml.ns import qn
 from docx.shared import Pt
 from docx.text.paragraph import Paragraph
 
+from ._fonts import set_font_families
 from ._xml import element
 
 
@@ -135,7 +136,7 @@ def apply_semantic_blocks(body, semantic, style="ieee"):
     breaks = semantic["flow_breaks"]
     rules = semantic.get("rules", {})
     stack = []
-    has_explicit_front = False
+    has_explicit_front = any(s["role"] == "front-page" for s in semantic["sections"])
 
     if rules:
         for para in list(body.xpath(".//w:p")):
@@ -173,10 +174,34 @@ def apply_semantic_blocks(body, semantic, style="ieee"):
         if role in ("front-title", "cover-title"):
             has_explicit_front = True
         for node in rec["members"]:
+            if role == "keep-table" and node.tag == qn("w:tbl"):
+                # Chain rows of an explicitly unbreakable table, including multi-paragraph cells.
+                for row in node.findall(qn("w:tr"))[:-1]:
+                    for para in row.iter(qn("w:p")):
+                        _set_para_props(para, keep_next=True)
             if node.tag != qn("w:p"):
                 continue
             runs = node.findall(".//" + qn("w:r"))
-            if role in ("center", "cover-date"):
+            if role == "paragraph":
+                spec = rec["paragraph_style"]
+                _set_para_props(
+                    node,
+                    align=spec.get("align"),
+                    first_indent_pt=spec.get("first_indent_pt"),
+                    space_before_pt=spec.get("space_before_pt"),
+                    space_after_pt=spec.get("space_after_pt"),
+                )
+                formatting = Paragraph(node, None).paragraph_format
+                if "line_spacing" in spec:
+                    formatting.line_spacing = spec["line_spacing"]
+                if "keep_together" in spec:
+                    formatting.keep_together = spec["keep_together"]
+                for run in runs:
+                    if "font" in spec:
+                        set_font_families(run.get_or_add_rPr(), *spec["font"])
+                    if "size_pt" in spec:
+                        _set_run_font(run, size_pt=spec["size_pt"])
+            elif role in ("center", "cover-date"):
                 _set_para_props(node, align="center", first_indent_pt=0)
             elif role in ("left", "right"):
                 _set_para_props(node, align=role, first_indent_pt=0)

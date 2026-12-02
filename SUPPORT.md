@@ -14,14 +14,14 @@ template can declare a Word profile. The `--style` option can override it.
 | `title`, headings, and `outline` | Word heading styles and a clickable static outline. General mode uses left-aligned black bold headings with a size hierarchy. Ordinary opening paragraphs retain their body style. |
 | Lists, terms, block quotes, and code | List levels, definitions, quotations, and code indentation. |
 | Inline formatting | Bold, italic, underline, strikethrough, superscript, subscript, and yellow highlighting. |
-| Fonts and sizes | General mode defaults to 11 pt Libertinus Serif. `set text` and local `text` settings can become Word character styles, including explicit `latin-in-cjk` font pairs. Word uses the primary font in a plain fallback list and handles missing glyphs on the reader's system. The font audit records complex coverage rules and local fonts in captions and links. |
+| Fonts and sizes | General mode defaults to 11 pt Libertinus Serif. `set text` and local `text` settings can become Word character styles, including explicit `latin-in-cjk` font pairs and plain Latin + CJK fallback lists (mapped to `ascii`/`hAnsi` and `eastAsia`). Same-script fallback lists use the primary font. The font audit records complex coverage rules and local fonts in captions and links. |
 | Text color | General mode uses black by default. Solid opaque fills are applied to body text, headings, cells, footnotes, captions, and links. The audit records gradient, pattern, and transparent fills under `fonts.unsupported_fills`. Formula color is outside the current mapping. |
-| `table` and `grid` appearance | Common fixed, percentage, and `fr` tracks, uniform absolute insets, ordinary solid borders, and static column alignment. Tables default to the left. Cell content defaults to the top left. Exact row heights, grid gaps, and complex decoration can differ. |
+| `table` and `grid` appearance | Common fixed, percentage, and `fr` tracks, uniform absolute insets, ordinary solid borders, `table.hline` / `grid.hline` horizontal rules (such as three-line tables), and static column alignment. Tables default to the left. Cell content defaults to the top left. Exact row heights, grid gaps, and complex decoration can differ. |
 | `table.header` and `table.cell` spans | Native merged cells and repeating multirow headers. Tables without a source header retain their original rows. |
 | `grid` | Editable tables for grids in body text, plain blocks, and top-level figures. Supports merged cells, explicit `x` and `y` coordinates, one repeating header at the start, and partial final rows. Fixed, percentage, and `fr` widths can be mixed. The converter estimates `auto` tracks in regular grids. Cells can include emphasis, soft line breaks, and inline math. |
 | Math | Native Word equations, including equations in table cells. |
 | `bibliography` | Static entries and citation links with the citation numbers produced by Typst. |
-| Uniform page setup | Page size, orientation, absolute or percentage margins, one to four columns, and column gaps. Percentage gaps use the body width and may include an absolute component. Templates and functions can set these values. |
+| Uniform page setup and paragraph layout | Page size, orientation, absolute or percentage margins, one to four columns (including `columns(n, body)` blocks), column gaps, and body `set par(justify, first-line-indent)`. Percentage gaps use the body width and may include an absolute component. Templates and functions can set these values. |
 | Page numbers, `pagebreak()`, and `colbreak()` | Native fields for consecutive decimal page numbers, including the starting number. Ordinary top-level page and column breaks become native Word breaks. |
 | Horizontal `align` | Left, center, or right alignment for paragraphs with text, emphasis, or inline math in the body or a plain block. |
 | Fixed headers and footers | Constant plain text in native Word headers and footers, with Word's placement and paragraph styles. |
@@ -133,6 +133,46 @@ Python callers can read `StrictConversionError.audit` after a strict-mode
 failure. Each call uses its own temporary files and resolves relative paths
 from the current working directory.
 
+In the general profile, a standalone Typst `page(...)` in the document
+flow becomes a native Word page section. Each section retains its evaluated
+paper dimensions, orientation, and margins. Local `columns(...)` and
+`colbreak()` use native Word section and column breaks. Tables and pictures
+are sized against the available width of their own section or column.
+Changes made by `set page(...)` also create native sections when the new
+settings begin on a separate Typst page and the HTML flow exposes a matching
+block boundary. This includes switching between one and two page columns
+without writing conversion markup.
+The automatic page bridge includes calls returned by custom functions in
+the evaluated document flow. A function that emits differing structures
+for the paged and HTML targets can link the two with an explicit boundary.
+
+```typst
+#let sheet(id, body, ..settings) = context if target() == "html" {
+  html.elem("div", attrs: ("data-tw": "page", "data-tw-page-id": id), body)
+} else {
+  page(..settings, [
+    #metadata((id: id, edge: "start")) <tw-docx-page-boundary>
+    #body
+    #metadata((id: id, edge: "end")) <tw-docx-page-boundary>
+  ])
+}
+#sheet("appendix", flipped: true)[Editable appendix]
+```
+
+Use `data-tw="front-page"` for leading unnumbered pages.
+`data-tw-page-start` sets the body page number after the front matter and
+defaults to 1. An unanchored front page uses the document's geometry.
+`front_pages` counts those logical pages. `first_body_section` is the
+one-based Word section index where the body begins. A logical front page
+can contain several Word sections or overflow onto several rendered pages.
+
+A `div` marked `data-tw="paragraph"` can pass an object as
+`data-tw-paragraph` JSON. Supported properties include `align`,
+`first_indent_pt`, `space_before_pt`, `space_after_pt`, `line_spacing`,
+`keep_together`, `size_pt`, and a `font` pair for Latin and East Asian
+scripts. Wrap a table in `data-tw="keep-table"` when its rows should stay
+together. These markers apply to the wrapped content regardless of its text.
+
 ## Audit and limits
 
 The adjacent `.audit.json` records actual page settings in
@@ -151,10 +191,18 @@ page in Word or LibreOffice despite the compatibility setting.
 [Word sections](https://python-docx.readthedocs.io/en/latest/user/sections.html)
 · [Microsoft's notes on footnotes and section breaks](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/8a382070-ad9b-4723-98f9-49f0277f56cd)
 
-The general page mapping covers a uniform page setup. Mixed page sizes or
-body geometry, five or more columns, mirrored margins, dynamic headers and
-footers, odd/even breaks, weak breaks, and compound alignment fall outside
-this subset. The audit reports wide grid scaling and unsupported features
+`layout.page_scopes` records evaluated page settings and their Typst physical
+page ranges. If a change cannot be matched to a flow boundary, the audit
+reports the loss and the converter falls back to the first sampled body layout.
+Repeated page rules with identical settings preserve their page breaks when
+the compiler's break events can be matched to editable block boundaries. A
+break emitted exclusively by the paged target can be matched the same way.
+Automatic pagination remains in Word. Five or more columns, columns nested inside
+another column, mirrored margins, dynamic headers and footers, odd/even
+breaks, explicit weak breaks, and compound alignment fall outside this subset.
+When a `stack` or `place` is recovered as editable content in the document flow,
+the audit identifies the lost spacing, direction, coordinates, or layering.
+The audit also reports wide grid scaling and unsupported features
 such as nested grids, middle or multi-level headers, footers, decorative
 separators, and combinations of `auto` widths with merges or explicit coordinates.
 

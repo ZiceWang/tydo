@@ -57,11 +57,32 @@ def normalize_font_probe_math(tree):
             space.drop_tree()
 
 
+_CJK_FONT_RE = re.compile(
+    r"[\u4e00-\u9fff]|"
+    r"\b(?:simsun|nsimsun|simhei|kaiti|fangsong|yahei|songti|heiti|pingfang|"
+    r"stsong|stheiti|stkaiti|stfangsong|fandol\w*|dengxian|youyuan|lishu|"
+    r"meiryo|malgun|gothic|mincho|batang|gulim)\b|"
+    r"\b(?:noto|source\s+han)\s+(?:serif|sans)\s+(?:sc|tc|hk|jp|kr|cjk)\b",
+    re.IGNORECASE,
+)
+
+
+def _is_cjk_family(name):
+    return isinstance(name, str) and bool(_CJK_FONT_RE.search(name))
+
+
 def _families(specs):
     if not specs:
         return None, False
     first = specs[0]
     if isinstance(first, str):
+        if (
+            len(specs) >= 2
+            and isinstance(specs[1], str)
+            and not _is_cjk_family(first)
+            and _is_cjk_family(specs[1])
+        ):
+            return (first, specs[1]), len(specs) > 2
         return (first, first), len(specs) > 1
     if first["covers"] == "latin-in-cjk" and len(specs) >= 2 and isinstance(specs[1], str):
         return (first["name"], specs[1]), len(specs) > 2

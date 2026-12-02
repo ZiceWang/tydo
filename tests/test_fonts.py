@@ -51,11 +51,24 @@ See @shape.
 
 def test_font_audit_identifies_fallback_lists_without_explicit_script_rules(tmp_path):
     source = tmp_path / "fallback.typ"
-    source.write_text('#set text(font: ("Georgia", "SimHei"))\nFirst choice.\n', encoding="utf-8")
+    source.write_text('#set text(font: ("Georgia", "Arial"))\nFirst choice.\n', encoding="utf-8")
     audit = convert(source, options=ConversionOptions(strict=True)).audit["fonts"]
     assert audit["fallback_lists"] == 1
     assert [(entry["latin"], entry["east_asia"]) for entry in audit["character_styles"]] == [
         ("georgia", "georgia")
+    ]
+
+
+def test_bilingual_fallback_list_pairs_latin_and_cjk_fonts(tmp_path):
+    source = tmp_path / "bilingual.typ"
+    source.write_text(
+        '#set text(font: ("Times New Roman", "SimSun"), size: 10pt)\nEnglish 与中文。\n',
+        encoding="utf-8",
+    )
+    audit = convert(source, options=ConversionOptions(strict=True)).audit["fonts"]
+    assert audit["fallback_lists"] == 0
+    assert [(entry["latin"], entry["east_asia"]) for entry in audit["character_styles"]] == [
+        ("times new roman", "simsun")
     ]
 
 

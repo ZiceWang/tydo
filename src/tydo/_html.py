@@ -74,6 +74,26 @@ def prepare_footnotes(tree):
         backlink.drop_tree()
 
 
+def insert_page_range_edges(tree, ranges):
+    """Carry evaluated page bounds through Pandoc as standalone paragraph anchors."""
+    body = tree.find("body")
+    previous = None
+    for ident, first in ranges:
+        start = html.Element("p", {"data-tydo-page-edge": "start", "data-tydo-page-id": ident})
+        if previous is None:
+            start.tail, body.text = body.text, None
+            body.insert(0, start)
+        else:
+            preceding = first.getprevious()
+            if preceding is not None and preceding.get("data-tw") == "page-break" and not (preceding.tail or "").strip():
+                # Typst coalesces its page-setting boundary with a preceding explicit break.
+                preceding.drop_tree()
+            first.addprevious(start)
+            start.addprevious(previous)
+        previous = html.Element("p", {"data-tydo-page-edge": "end", "data-tydo-page-id": ident})
+    body.append(previous)
+
+
 def prepare_semantic_blocks(tree):
     """Turn data-tw HTML hints into marker paragraphs that survive Pandoc."""
     sections, blocks, flow_breaks, rules = [], [], {}, {}
@@ -88,7 +108,20 @@ def prepare_semantic_blocks(tree):
         )
         node.drop_tree()
     sec_i = blk_i = brk_i = rule_i = 0
-    for node in list(tree.xpath("//*[@data-tw]")):
+    page_ranges = {}
+    for node in list(tree.xpath("//*[@data-tw or @data-tydo-page-edge]")):
+        if edge := node.attrib.pop("data-tydo-page-edge", None):
+            ident = node.attrib.pop("data-tydo-page-id")
+            if edge == "start":
+                sec_i += 1
+                section = dict(
+                    index=sec_i, start=f"TWSECSTART{sec_i:05}", end=f"TWSECEND{sec_i:05}",
+                    role="page", mode="page", page_id=ident,
+                )
+                page_ranges[ident] = section
+                sections.append(section)
+            node.text = page_ranges[ident][edge]
+            continue
         role = (node.get("data-tw") or "").strip()
         if not role:
             continue
@@ -98,6 +131,7 @@ def prepare_semantic_blocks(tree):
             p = html.Element("p")
             p.text = token
             node.addprevious(p)
+            p.tail = node.tail
             spec = json.loads(node.get("data-tw-rule", '[0.5, "000000"]'))
             node.getparent().remove(node)
             rules[token] = spec
@@ -107,15 +141,19 @@ def prepare_semantic_blocks(tree):
             p = html.Element("p")
             p.text = token
             node.addprevious(p)
+            p.tail = node.tail
             node.getparent().remove(node)
             flow_breaks[token] = role.removesuffix("-break")
-        elif role in ("single-page", "single-section", "cover-page", "contributions-page", "columns"):
+        elif role in (
+            "single-page", "single-section", "page", "front-page", "cover-page", "contributions-page", "columns"
+        ):
             sec_i += 1
             start, end = f"TWSECSTART{sec_i:05}", f"TWSECEND{sec_i:05}"
             before, after = html.Element("p"), html.Element("p")
             before.text, after.text = start, end
             node.addprevious(before)
             node.addnext(after)
+            after.tail, node.tail = node.tail, None
             section = dict(
                 index=sec_i,
                 start=start,
@@ -126,6 +164,11 @@ def prepare_semantic_blocks(tree):
             if role == "columns":
                 section["columns"] = int(node.attrib.pop("data-tw-columns", "2"))
                 section["gutter_mm"] = float(node.attrib.pop("data-tw-gutter-mm", "7"))
+                section["gutter_ratio"] = float(node.attrib.pop("data-tw-gutter-ratio", "0"))
+            elif role == "front-page":
+                section["page_start"] = int(node.attrib.pop("data-tw-page-start", "1"))
+            if role in ("page", "front-page"):
+                section["page_id"] = node.attrib.pop("data-tw-page-id", None)
             sections.append(section)
         else:
             blk_i += 1
@@ -134,7 +177,10 @@ def prepare_semantic_blocks(tree):
             before.text, after.text = start, end
             node.addprevious(before)
             node.addnext(after)
+            after.tail, node.tail = node.tail, None
             block = dict(index=blk_i, start=start, end=end, role=role)
+            if role == "paragraph":
+                block["paragraph_style"] = json.loads(node.attrib.pop("data-tw-paragraph", "{}"))
             if role == "source-table":
                 for attribute, key in (
                     ("data-tw-grid-tracks", "grid_tracks"),

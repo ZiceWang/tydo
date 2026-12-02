@@ -95,7 +95,11 @@ def test_stack_with_semantic_content_remains_a_reported_loss(tmp_path):
     stacks = [
         item for item in result.audit["typst_diagnostics"] if item["message"].startswith("stack ")
     ]
-    assert [item["status"] for item in stacks] == ["mapped", "unmapped"]
+    assert [item["status"] for item in stacks] == ["mapped", "mapped"]
+    assert result.audit["layout"]["recovered_flow_layout"] == {"stack": 1}
+    assert [issue["feature"] for issue in result.audit["layout"]["issues"]] == ["stack"]
+    with ZipFile(result.output) as package:
+        assert b"Retain the heading" in package.read("word/document.xml")
 
 
 @pytest.mark.parametrize("with_body_math", [False, True])

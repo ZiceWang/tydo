@@ -23,7 +23,7 @@ from ._table_styles import TABLE_MARKERS, TABLE_PROBE
 from .model import ConversionError
 
 
-def inspect_source(source, root=None, typst_inputs=None, *, typst, unwrap_columns=False):
+def inspect_source(source, root=None, typst_inputs=None, *, typst, recovered_layout=()):
     """Use Typst's evaluated elements, including values generated inside macros."""
     expression = """(
       figures: query(figure).map(it => (
@@ -49,11 +49,15 @@ def inspect_source(source, root=None, typst_inputs=None, *, typst, unwrap_column
       )),
       profiles: query(<tw-docx-profile>).filter(it => it.func() == metadata).map(it => it.value),
     )"""
-    if unwrap_columns:
+    if recovered_layout:
         cmd = [typst, "eval", "--features", "html", "--target", "html", expression, "--in", "-"]
-        result = _with_typst_probe(
-            source, root, typst_inputs, cmd, "#show columns: it => it.body"
-        )
+        rules = {
+            "columns": "#show columns: it => it.body",
+            "place": "#show place: it => it.body",
+            "stack": "#show stack: it => it.children.filter(ch => type(ch) == content).join()",
+        }
+        probe = "\n".join(rules[name] for name in recovered_layout)
+        result = _with_typst_probe(source, root, typst_inputs, cmd, probe)
     else:
         cmd = [
             typst,
@@ -111,7 +115,9 @@ def _with_typst_probe(source, root, inputs, command, probe):
     return subprocess.run(args, input=wrapper, capture_output=True, encoding="utf-8")
 
 
-_PAGE_PROBE = """
+PAGE_STATE_MARKERS = '//*[@data-tydo-page-state]'
+
+_PAGE_STATE = """
 #let tw-length(v) = {
   if type(v) == length { v.to-absolute().pt() }
   else if type(v) == relative {
@@ -123,8 +129,7 @@ _PAGE_PROBE = """
 }
 #let tw-slot(v) = if v == auto { "auto" } else if v == none { "none" } else { "custom" }
 #let tw-running-text(v) = if type(v) == content and v.func() == text { v.text } else { none }
-#let tw-page(it) = context [
-  #metadata((
+#let tw-page-state() = (
     width: tw-length(page.width), height: tw-length(page.height), flipped: page.flipped,
     margin: if type(page.margin) == dictionary {
       page.margin.pairs().map(pair => (pair.first(), tw-length(pair.last()))).to-dict()
@@ -136,25 +141,125 @@ _PAGE_PROBE = """
     header-text: tw-running-text(page.header), footer-text: tw-running-text(page.footer),
     background: page.background != none, foreground: page.foreground != none,
     fill: page.fill not in (auto, none, white), bleed: page.bleed != (:),
+)
+"""
+
+_PAGE_PROBE = _PAGE_STATE + """
+#let tw-anchor-text(it) = {
+  if type(it) != content { return "" }
+  let kind = repr(it.func())
+  let fields = it.fields()
+  if kind == "text" { fields.text }
+  else if kind in ("space", "linebreak", "smartquote") { " " }
+  else if "children" in fields { fields.children.map(tw-anchor-text).join() }
+  else { tw-anchor-text(fields.at("body", default: fields.at("child", default: none))) }
+}
+#let tw-page(it, boundary: none) = context [
+  #let indent = par.first-line-indent
+  #let indent-amt = if type(indent) == dictionary { indent.amount } else { indent }
+  #let indent-all = if type(indent) == dictionary { indent.at("all", default: false) } else { false }
+  #metadata((
+    ..tw-page-state(), boundary: boundary,
+    anchor: tw-anchor-text(it),
     physical: here().page(), logical: counter(page).get().first(),
+    par-justify: par.justify, par-indent: tw-length(indent-amt), par-indent-all: indent-all,
   )) <tw-docx-page-sample>
   #it
 ]
-#show par: tw-page
-#show heading: tw-page
-#show title: tw-page
-#show table: tw-page
+#show <tw-docx-page-boundary>: it => tw-page(it, boundary: it.value)
+#show columns: it => context [
+  #metadata((
+    kind: "columns",
+    count: it.fields().at("count", default: 2),
+    gutter: tw-length(it.fields().at("gutter", default: columns.gutter)),
+    physical: here().page(),
+  )) <tw-docx-page-sample>
+  #it
+]
+#show par: it => tw-page(it)
+#show heading: it => tw-page(it)
+#show title: it => tw-page(it)
+#show table: it => tw-page(it)
+#show image: it => tw-page(it)
+"""
+
+_PAGE_BREAK_PROBE = """
+#show pagebreak: it => [
+  #it
+  #metadata((kind: "break", weak: it.weak, to: it.to)) <tw-docx-page-sample>
+]
+"""
+
+_HTML_PAGE_PROBE = _PAGE_STATE + """
+#let tw-html-page-state(it) = context if target() == "html" {
+  html.elem("span", attrs: ("data-tydo-page-state": json.encode(tw-page-state())), it)
+} else { it }
+#show text: tw-html-page-state
+#show image: tw-html-page-state
 """
 
 
-def inspect_paged_layout(source, root, inputs, *, typst):
+def has_native_pages(diagnostics):
+    # page(...) lowers to a scoped weak break, internal flush, body, and weak break.
+    return any(d["message"] == "flush was ignored during HTML export" and "file" not in d
+               for d in diagnostics)
+
+
+_NATIVE_PAGE_PROBE = """
+#let tw-weak-break(it) = it.func() == pagebreak and (
+  it.fields().at("weak", default: false) and it.fields().at("to", default: none) == none
+)
+#let tw-wrap-native-pages(node, path: "root", web: false) = {
+  let f = node.func()
+  if repr(f) == "sequence" {
+    return node.children.enumerate().map(((i, child)) => {
+      tw-wrap-native-pages(child, path: path + "_" + str(i), web: web)
+    }).join()
+  }
+  if repr(f) != "styled" or node.has("label") { return node }
+  let fields = node.fields()
+  let child = fields.child
+  if repr(child.func()) == "sequence" {
+    let items = child.children
+    if (
+      items.len() >= 4 and tw-weak-break(items.first()) and tw-weak-break(items.last())
+      and repr(items.at(1).func()) == "flush"
+    ) {
+      let id = "__tydo_native_" + path
+      let body = items.slice(2, -1).join()
+      if web {
+        let attrs = ("data-tw": "page", "data-tw-page-id": id, "data-tw-native-page": "1")
+        return f(html.elem("div", attrs: attrs, body), fields.styles)
+      }
+      let start = [#metadata((id: id, edge: "start")) <tw-docx-page-boundary>]
+      let end = [#metadata((id: id, edge: "end")) <tw-docx-page-boundary>]
+      return f(items.first() + items.at(1) + start + body + end + items.last(), fields.styles)
+    }
+  }
+  let marked = tw-wrap-native-pages(child, path: path + "_s", web: web)
+  if marked == child { node } else { f(marked, fields.styles) }
+}
+"""
+
+
+def inspect_paged_layout(source, root, inputs, *, typst, native_pages=False, trace_breaks=False):
     """Evaluate style at document elements while Typst lays out the paged target."""
-    command = [typst, "eval", "--in", "-", "query(<tw-docx-page-sample>).map(it => it.value)"]
-    graphics = ("figure", "image", "block", "grid", *PRIMITIVES)
-    extra_rules = "\n".join(f"#show {name}: tw-page" for name in graphics)
+    expression = """query(<tw-docx-page-sample>).map(it => {
+      if it.value.at("kind", default: none) == "break" {
+        (..it.value, physical: it.location().page())
+      } else { it.value }
+    })"""
+    command = [typst, "eval", "--in", "-", expression]
+    graphics = ("figure", "block", "grid", *PRIMITIVES)
+    extra_rules = "\n".join(f"#show {name}: it => tw-page(it)" for name in graphics)
     # Only sample graphics when there are no text anchors. In prose documents a
     # shape may sit in a floating figure or running header with different styles.
-    for probe in (_PAGE_PROBE, _PAGE_PROBE + extra_rules):
+    base = _PAGE_PROBE
+    if trace_breaks:
+        base += _PAGE_BREAK_PROBE
+    if native_pages:
+        base += _NATIVE_PAGE_PROBE + "\n#show: tw-wrap-native-pages\n"
+    for probe in (base, base + extra_rules):
         result = _with_typst_probe(source, root, inputs, command, probe)
         if result.returncode:
             first_error = next(
@@ -162,7 +267,8 @@ def inspect_paged_layout(source, root, inputs, *, typst):
                 "Typst paged layout probe failed",
             )
             return [], first_error
-        if samples := json.loads(result.stdout):
+        samples = json.loads(result.stdout)
+        if any(s.get("kind") not in ("break", "columns") for s in samples):
             return samples, None
     return [], None
 
@@ -170,12 +276,11 @@ def inspect_paged_layout(source, root, inputs, *, typst):
 def _has_supported_marker_parent(mark, kind=None):
     parent = mark.getparent()
     kind = kind or mark.get("data-tw-auto-break")
-    if kind in ("grid", "left", "center", "right", "rule", "columns"):
-        # Pandoc unfolds plain block wrappers into the surrounding Word story.
-        while parent.tag == "div" and (
-            not parent.attrib or parent.get("data-tw-auto-break") == "columns"
-        ):
-            parent = parent.getparent()
+    if kind in ("stack-flow", "place-flow"):
+        return True  # These wrappers only preserve the ordinary Word story.
+    # Pandoc unfolds these wrappers into the surrounding Word story.
+    while parent.tag == "div":
+        parent = parent.getparent()
     if kind == "rule" and parent.tag in ("td", "th"):
         return True
     return parent.tag == "body" or (
@@ -183,26 +288,15 @@ def _has_supported_marker_parent(mark, kind=None):
     )
 
 
+_HTML_BLOCKS = {
+    "p", "div", "ul", "ol", "table", "figure", "blockquote", "pre", "section", "nav",
+    "h1", "h2", "h3", "h4", "h5", "h6",
+}
+
+
 def _normalize_anonymous_blocks(tree):
     """Ignore unattributed Typst <div> wrappers that shift when probes wrap nodes."""
-    block_tags = {
-        "p",
-        "div",
-        "ul",
-        "ol",
-        "table",
-        "figure",
-        "blockquote",
-        "pre",
-        "section",
-        "nav",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-    }
+    block_tags = _HTML_BLOCKS
     changed = True
     while changed:
         changed = False
@@ -255,20 +349,23 @@ def recover_html_layout(
     root,
     inputs,
     output,
-    columns,
     *,
     typst,
     include_optional=True,
     include_drawings=True,
     include_fonts=False,
+    native_pages=False,
+    page_states=False,
 ):
     """Replay a small layout subset and verify that existing HTML is unchanged."""
     ignored = {f"{name} was ignored during HTML export" for name in ("pagebreak", "colbreak")}
-    try_columns = include_optional and any(
-        d["message"] == "columns was ignored during HTML export" for d in diagnostics
+    flow_layout = ("stack", "place")
+    has_layout_container = any(
+        d["message"].split(" ", 1)[0] in ("columns", *flow_layout) for d in diagnostics
     )
+    try_columns = try_flow = include_optional and has_layout_container
     try_grids = include_optional and (
-        try_columns or any(d["message"].startswith("grid was ignored") for d in diagnostics)
+        try_flow or any(d["message"].startswith("grid was ignored") for d in diagnostics)
     )
     try_alignment = include_optional and (
         try_columns or any(d["message"].startswith("align was ignored") for d in diagnostics)
@@ -283,6 +380,8 @@ def recover_html_layout(
         ignored.add("align was ignored during HTML export")
     if try_rules and has_line_warning:
         ignored.add("line was ignored during HTML export")
+    if try_flow:
+        ignored.update(f"{name} was ignored during HTML export" for name in flow_layout)
     drawings = (
         list(DRAWING_ELEMENTS)
         if include_drawings and try_columns
@@ -294,31 +393,46 @@ def recover_html_layout(
         ]
     )
     ignored.update(f"{name} was ignored during HTML export" for name in drawings)
-    counts = dict(page=0, column=0, grid=0, alignment=0, drawing=0, rule=0, columns_spec=None)
-    if not include_fonts and not any(d["message"] in ignored for d in diagnostics):
+    counts = dict(
+        page=0, column=0, grid=0, alignment=0, drawing=0, rule=0,
+        columns_spec=None, columns_blocks=0, flow_layout={},
+    )
+    if native_pages:
+        ignored.add("flush was ignored during HTML export")
+    if not (include_fonts or page_states) and not any(d["message"] in ignored for d in diagnostics):
         return tree, counts, None
 
     def rejected(reason):
+        keep_page_states = page_states
         if drawings:
             next_kwargs = dict(
                 include_optional=include_optional,
                 include_drawings=False,
                 include_fonts=include_fonts,
             )
-        elif try_grids or try_alignment or try_rules or try_columns:
+        elif try_grids or try_alignment or try_rules or try_columns or try_flow:
             next_kwargs = dict(
                 include_optional=False,
                 include_drawings=False,
                 include_fonts=include_fonts,
             )
+        elif page_states:
+            next_kwargs = dict(include_optional=False, include_drawings=False, include_fonts=include_fonts)
+            keep_page_states = False
         elif include_fonts:
             next_kwargs = dict(
                 include_optional=False,
                 include_drawings=False,
                 include_fonts=False,
             )
+        elif native_pages:
+            next_kwargs = dict(include_optional=False, include_drawings=False, include_fonts=False)
         else:
             return tree, counts, reason
+        next_kwargs["native_pages"] = native_pages and (
+            next_kwargs["include_optional"] or next_kwargs["include_fonts"] or include_fonts
+        )
+        next_kwargs["page_states"] = keep_page_states
         fallback, recovered, other = recover_html_layout(
             tree,
             diagnostics,
@@ -326,7 +440,6 @@ def recover_html_layout(
             root,
             inputs,
             output,
-            columns,
             typst=typst,
             **next_kwargs,
         )
@@ -352,14 +465,18 @@ def recover_html_layout(
         probe += """
 #show columns: it => context if target() == "html" {
   let count = it.fields().at("count", default: 2)
-  let gutter = it.fields().at("gutter", default: 4% + 0pt)
+  let gutter = it.fields().at("gutter", default: columns.gutter)
+  let ratio = if type(gutter) == relative { gutter.ratio / 100% } else { 0 }
   let gutter-mm = if type(gutter) == length { gutter.to-absolute().mm() }
-    else if type(gutter) == relative and gutter.ratio == 0% { gutter.length.to-absolute().mm() }
+    else if type(gutter) == relative { gutter.length.to-absolute().mm() }
     else { 7 }
   if count >= 1 and count <= 4 {
     html.elem(
       "div",
-      attrs: ("data-tw-auto-break": "columns", "data-tw-columns": str(count), "data-tw-gutter-mm": str(gutter-mm)),
+      attrs: (
+        "data-tw-auto-break": "columns", "data-tw-columns": str(count),
+        "data-tw-gutter-mm": str(gutter-mm), "data-tw-gutter-ratio": str(ratio),
+      ),
       it.body,
     )
   } else { it }
@@ -569,8 +686,27 @@ def recover_html_layout(
 }"""
     if drawings:
         probe += "\n" + drawing_rules(drawings)
+    if try_flow:
+        stack_drawing = "tw-composition(it)" if "stack" in drawings else "it"
+        probe += f"""
+#show stack: it => context if target() == "html" {{
+  let rendered = {stack_drawing}
+  if rendered != it {{ rendered }} else {{
+    let blocks = it.children.filter(child => type(child) == content)
+    html.elem("div", attrs: ("data-tw-auto-break": "stack-flow"),
+      blocks.map(child => html.elem("div", child)).join())
+  }}
+}} else {{ it }}
+#show place: it => context if target() == "html" {{
+  html.elem("div", attrs: ("data-tw-auto-break": "place-flow"), it.body)
+}} else {{ it }}
+"""
     if include_fonts:
         probe += "\n" + FONT_RULE
+    if page_states:
+        probe += "\n" + _HTML_PAGE_PROBE
+    if native_pages:
+        probe += _NATIVE_PAGE_PROBE + "\n#show: node => tw-wrap-native-pages(node, web: true)\n"
     command = [
         typst,
         "compile",
@@ -622,8 +758,15 @@ def recover_html_layout(
     drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
     font_marks = stripped.xpath(FONT_MARKERS) if include_fonts else []
     table_marks = stripped.xpath(TABLE_MARKERS)
-    if not marks and not drawing_marks and not font_marks and not table_marks and not unsupported:
+    native_marks = stripped.xpath('//*[@data-tw-native-page]')
+    state_marks = stripped.xpath(PAGE_STATE_MARKERS)
+    if not (marks or drawing_marks or font_marks or table_marks or native_marks or state_marks or unsupported):
         return tree, counts, None
+    page_nodes = '//div[(@data-tw="page" or @data-tw="front-page") and not(@data-tw-native-page)]'
+    split_scopes = [
+        i for i, node in enumerate(stripped.xpath(page_nodes))
+        if node.xpath('.//*[@data-tw-auto-break]')
+    ]
     for marker in table_marks:
         if marker.getparent() is not None:
             marker.drop_tag()
@@ -633,6 +776,16 @@ def recover_html_layout(
     for span in font_marks:
         if span.getparent() is not None:
             span.drop_tag()
+    for mark in state_marks:
+        if mark.getparent() is not None:
+            mark.drop_tag()
+    for mark in native_marks:
+        if mark.getparent() is None:
+            continue
+        if any(child.tag in _HTML_BLOCKS for child in mark):
+            mark.drop_tag()
+        else:
+            mark.attrib.clear()
     remaining_drawings = stripped.xpath(DRAWING_XPATH) if drawings else []
     baseline = copy.deepcopy(tree)
     if include_fonts:
@@ -646,18 +799,34 @@ def recover_html_layout(
         discard_unused_math_styles(baseline)
         discard_unused_math_styles(stripped)
         matches = html.tostring(stripped) == html.tostring(baseline)
+        if not matches and split_scopes:
+            # Removing a recovered block can leave paragraphs that Typst joined
+            # into one bare inline sequence in the original page container.
+            for comparable in (baseline, stripped):
+                scopes = comparable.xpath(page_nodes)
+                for index in split_scopes:
+                    if index < len(scopes):
+                        for paragraph in scopes[index].xpath('./p[not(@*)]'):
+                            paragraph.drop_tag()
+            matches = html.tostring(stripped) == html.tostring(baseline)
     if not matches:
         return rejected("Layout replay changed unrelated HTML content.")
     for mark in candidate.xpath("//*[@data-tw-auto-break]"):
         kind = mark.attrib.pop("data-tw-auto-break")
-        if kind in ("left", "center", "right"):
+        if kind in ("stack-flow", "place-flow"):
+            feature = kind.removesuffix("-flow")
+            flow = counts["flow_layout"]
+            flow[feature] = flow.get(feature, 0) + 1
+        elif kind in ("left", "center", "right"):
             counts["alignment"] += 1
             mark.set("data-tw", kind)
         elif kind == "columns":
             col_count = int(mark.get("data-tw-columns", "2"))
             gutter_mm = float(mark.get("data-tw-gutter-mm", "7"))
-            if counts["columns_spec"] is None and col_count > 1:
-                counts["columns_spec"] = (col_count, gutter_mm)
+            counts["columns_blocks"] += 1
+            local_scope = mark.xpath('ancestor::div[@data-tw="front-page" or @data-tw="page"]')
+            if counts["columns_spec"] is None and col_count > 1 and not local_scope:
+                counts["columns_spec"] = (col_count, gutter_mm, float(mark.get("data-tw-gutter-ratio", "0")))
             mark.set("data-tw", "columns")
         elif kind == "rule":
             counts["rule"] += 1
@@ -680,7 +849,9 @@ def recover_html_layout(
                 mark.set("data-tw", "source-table")
         else:
             counts[kind] += 1
-            mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")
+            mark.set("data-tw", f"{kind}-break")
+            if kind == "column":
+                mark.set("data-tw-typst-column-break", "1")
     counts["drawing"] = len(drawing_marks)
     if drawing_marks:
         unwrap_drawing_images(candidate)

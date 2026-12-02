@@ -66,6 +66,7 @@ def format_tables(
     xlxb,
     warnings,
     table_options,
+    section_sizes,
 ):
     # Native data tables, figure sizes and caption grouping.
     data_tables = 0
@@ -75,6 +76,8 @@ def format_tables(
         data_tables += 1
         table.autofit = False
         table_width = full_mm if table._tbl in wide_nodes else column_mm
+        if table._tbl in section_sizes:
+            table_width = section_sizes[table._tbl][0]
         count = len(table.columns)
         if not count:
             continue
@@ -127,7 +130,7 @@ def format_tables(
         tw.set(qn("w:type"), "dxa")
         properties = options.get("table_properties") if general else None
         if properties:
-            style_table(table, properties)
+            style_table(table, properties, row_count=len(rows))
         if not general:
             for old_borders in list(pr.findall(qn("w:tblBorders"))):
                 pr.remove(old_borders)
@@ -165,6 +168,10 @@ def format_tables(
                             properties,
                             header=i in header_indices,
                             cell_alignment=cell_align,
+                            span=span,
+                            row_index=i,
+                            row_count=len(rows),
+                            is_last_header=bool(header_indices) and i == header_indices[-1],
                         )
                     continue
                 cell.vertical_alignment = 1

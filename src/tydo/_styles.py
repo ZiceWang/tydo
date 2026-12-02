@@ -13,10 +13,14 @@ from ._xml import W as NS
 from ._xml import element as el
 
 
-def _configure_general_styles(doc):
+def _configure_general_styles(doc, paragraph_style=None):
     defaults = doc.styles.element.find("w:docDefaults/w:rPrDefault/w:rPr", NS)
     if defaults is not None:
         set_font_families(defaults, DEFAULT_FAMILY, DEFAULT_FAMILY)
+    par_cfg = paragraph_style or {}
+    par_justify = bool(par_cfg.get("justify"))
+    par_indent = float(par_cfg.get("first_line_indent") or 0)
+    par_indent_all = bool(par_cfg.get("indent_all"))
     body_names = ("Normal", "Body Text", "First Paragraph", "Compact", "Bibliography")
     heading_names = tuple(f"Heading {level}" for level in range(1, 10))
     for name in (*body_names, "Title", *heading_names, "Caption", "Footnote Text"):
@@ -29,8 +33,17 @@ def _configure_general_styles(doc):
         if name not in (*body_names, "Title", *heading_names):
             continue
         paragraph = style.paragraph_format
-        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
-        paragraph.first_line_indent = Pt(0)
+        if name in ("Normal", "Body Text", "First Paragraph"):
+            paragraph.alignment = (
+                WD_ALIGN_PARAGRAPH.JUSTIFY if par_justify else WD_ALIGN_PARAGRAPH.LEFT
+            )
+            apply_indent = (
+                par_indent > 0 and (name != "First Paragraph" or par_indent_all)
+            )
+            paragraph.first_line_indent = Pt(par_indent if apply_indent else 0)
+        else:
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            paragraph.first_line_indent = Pt(0)
         paragraph.space_before = Pt(0)
         paragraph.space_after = Pt(0 if name == "Compact" else DEFAULT_SIZE * 0.75)
         paragraph.line_spacing = 1.0
@@ -52,7 +65,7 @@ def _configure_general_styles(doc):
         paragraph.keep_together = True
 
 
-def configure_styles(doc, xlxb, general):
+def configure_styles(doc, xlxb, general, paragraph_style=None):
     # Fonts and spacing use widely available Windows academic fonts.
     body_size = 10.5 if xlxb else 10
     body_indent = 21 if xlxb else 20
@@ -76,7 +89,7 @@ def configure_styles(doc, xlxb, general):
             if style is not None and style.get(qn("w:val")) == highlight.style_id:
                 prop.get_or_add_highlight().val = WD_COLOR_INDEX.YELLOW
     if general:
-        _configure_general_styles(doc)
+        _configure_general_styles(doc, paragraph_style)
     academic_styles = [
         "Normal",
         "Body Text",
@@ -292,7 +305,7 @@ def format_headings(doc, heading_cfg, heading_spacing, general, xlxb):
             p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
 
 
-def format_front(doc, has_explicit_front, general):
+def format_front(doc, has_explicit_front, general, *, source_front=False):
     paras = doc.paragraphs
     front = []
     summary_labels = ("Abstract.", "Keywords", "摘要", "摘　要", "关键词", "分类号")
@@ -312,7 +325,7 @@ def format_front(doc, has_explicit_front, general):
         if front:
             front[0].paragraph_format.space_after = Pt(7)
     for p in paras:
-        if not general and p.text.startswith(summary_labels):
+        if not general and not source_front and p.text.startswith(summary_labels):
             p.paragraph_format.first_line_indent = Pt(0)
     return front
 

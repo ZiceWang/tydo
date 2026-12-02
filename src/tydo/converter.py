@@ -65,9 +65,12 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
     tree, layout, full_mm, column_mm = resolve_layout(
         source, cfg, source_info, tree, typst_diagnostics, directory
     )
-    if layout.get("recovered_columns"):
+    recovered_layout = list(layout["recovered_flow_layout"])
+    if layout["recovered_columns"]:
+        recovered_layout.append("columns")
+    if recovered_layout:
         source_info = inspect_source(
-            source, cfg.root, cfg.typst_input, typst=cfg.typst, unwrap_columns=True
+            source, cfg.root, cfg.typst_input, typst=cfg.typst, recovered_layout=recovered_layout
         )
 
     warnings = []
@@ -78,6 +81,9 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
     _html.prepare_standard_blocks(tree, cfg.style == "general")
     _html.prepare_footnotes(tree)
     semantic = _html.prepare_semantic_blocks(tree)
+    for section in semantic["sections"]:
+        if scope := layout["page_scopes"].get(section.get("page_id")):
+            section["page_setup"] = scope["page_setup"]
     figures = _figures.prepare_figures(
         tree, source_info["figures"], warnings, source_info["captions"]
     )
@@ -145,13 +151,22 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
     body = doc.element.body
     layout = prepared.layout
     semantic = prepared.semantic
+    source_front_pages = sum(rec["role"] == "front-page" for rec in semantic["sections"])
     figures = prepared.figures
     full_mm, column_mm = prepared.full_mm, prepared.column_mm
     general, xlxb = cfg.style == "general", cfg.style == "xlxb"
-    heading_config, heading_spacing = _styles.configure_styles(doc, xlxb, general)
+    heading_config, heading_spacing = _styles.configure_styles(
+        doc, xlxb, general, layout.get("paragraph")
+    )
     math_paragraphs = _equations.locate_equations(body, prepared.equation_markers)
     wide_nodes = _figures.figure_members(body, figures)
     _sections.collect_single_sections(body, semantic["sections"], wide_nodes)
+    geometry = layout["applied_mm"]
+    margins = geometry["margins"]
+    usable_height = geometry["height"] - margins["top"] - margins["bottom"]
+    section_sizes = _sections.section_content_sizes(
+        semantic["sections"], full_mm, usable_height, layout["issues"]
+    )
     single_nodes = {node for section in semantic["sections"] for node in section["members"]}
     assignment_roles = {
         node: section["role"]
@@ -161,9 +176,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
     }
     _styles.format_headings(doc, heading_config, heading_spacing, general, xlxb)
     has_explicit_front = apply_semantic_blocks(body, semantic, cfg.style)
-    front = _styles.format_front(doc, has_explicit_front, general)
-    geometry = layout["applied_mm"]
-    margins = geometry["margins"]
+    front = _styles.format_front(doc, has_explicit_front, general, source_front=bool(source_front_pages))
     first_section, final_section, initial_break = _sections.configure_sections(
         doc,
         body,
@@ -178,6 +191,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         has_explicit_front,
         single_nodes,
         wide_nodes,
+        has_body_columns=bool(layout.get("body_columns")) and not layout["recovered_columns"],
     )
     equation_tables, equation_refs = _equations.restore_equations(
         doc,
@@ -189,6 +203,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         wide_nodes,
         full_mm,
         column_mm,
+        section_sizes,
     )
     caption_refs = _figures.restore_captions(body, figures)
     table_count = format_tables(
@@ -202,30 +217,33 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         xlxb,
         prepared.warnings,
         collect_table_options(semantic["blocks"]),
+        section_sizes,
     )
     _figures.fit_pictures(
         doc,
         wide_nodes,
         column_mm,
         full_mm,
-        max(1, geometry["height"] - margins["top"] - margins["bottom"] - 25),
+        max(1, usable_height - 25),
         prepared.picture_widths,
         prepared.warnings,
+        section_sizes,
     )
     figure_nodes = _figures.group_figures(doc, figures, xlxb)
     _styles.format_body(doc, single_nodes, figure_nodes, general, xlxb)
     _sections.insert_full_width_sections(
-        body, figures, final_section, cfg.columns, cfg.wide_placement
+        figures, final_section, cfg.columns, cfg.wide_placement, section_sizes, layout["issues"]
     )
     journal_section = first_section if initial_break is not None else final_section
     assignment = _sections.apply_assignment_pages(body, semantic["sections"], journal_section)
     _sections.apply_single_sections(
         body,
-        [s for s in semantic["sections"] if s not in assignment],
+        [s for s in semantic["sections"] if s["parent_index"] is None and s["role"] != "page" and s not in assignment],
         final_section,
         cfg.columns,
         initial_break,
     )
+    _sections.apply_scoped_pages(body, semantic["sections"], final_section)
     _equations.configure_math_font(body)
     _styles.disable_grid_snapping(body)
     _sections.apply_page_furniture(
@@ -234,8 +252,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         semantic,
         journal_section,
         full_mm,
-        layout["page_number"],
-        layout.get("running_text", {}),
+        layout,
         general,
     )
     _styles.configure_word_defaults(doc, body)
@@ -257,6 +274,11 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         static_equations=len(prepared.static_equations),
     )
     audit["layout"] = layout
+    audit["front_pages"] = source_front_pages
+    audit["first_body_section"] = (
+        list(body.xpath(".//w:sectPr")).index(assignment[-1]["section_properties"][-1]) + 2
+        if assignment else 1
+    )
     audit["media"] = prepared.media
     audit["fonts"] = prepared.font_audit
     unmapped = [item for item in prepared.typst_diagnostics if item["status"] == "unmapped"]

@@ -72,6 +72,7 @@ def restore_equations(
     wide_nodes,
     full_mm,
     column_mm,
+    section_sizes,
 ):
     # Restore each display equation's visible number as a Word SEQ field.
     if mathparas.keys() != equations.keys() | static_equations.keys():
@@ -119,9 +120,10 @@ def restore_equations(
         tab.autofit = False
         equation_tables.add(tab._tbl)
         eq_width = full_mm if old in wide_nodes else column_mm
-        num_width = (
-            9.5 if static_label is None else max(9.5, min(len(static_label) * 2, eq_width * 0.4))
-        )
+        if old in section_sizes:
+            eq_width = section_sizes[old][0]
+        label_width = len(static_label) * 2 if static_label is not None else 0
+        num_width = min(max(9.5, label_width), eq_width * 0.4)
         tab.columns[0].width = Mm(eq_width - num_width)
         tab.columns[1].width = Mm(num_width)
         tab.cell(0, 0).width = Mm(eq_width - num_width)

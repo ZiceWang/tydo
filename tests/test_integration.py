@@ -501,4 +501,4 @@ def test_edge_stress_fixture(tmp_path):
     assert sum(d["message"].startswith("align") for d in lost) == 1
     assert edge.xpath('//w:tbl[.//w:t="Mixed A" and .//w:t="B"]', namespaces=NS)
     assert not edge.xpath('//w:t[contains(., "Grid with footer")]', namespaces=NS)
-    assert {issue["feature"] for issue in edge_report["layout"]["issues"]} == {"header"}
+    assert {issue["feature"] for issue in edge_report["layout"]["issues"]} == {"header", "page-break-parity"}

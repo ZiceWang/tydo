@@ -249,7 +249,7 @@ def _css_image_width(value):
     return None
 
 
-def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, warnings):
+def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, warnings, section_sizes):
     remaining = widths.copy()
     for story in picture_stories(doc):
         shapes = story.pictures()
@@ -261,14 +261,14 @@ def fit_pictures(doc, wide_nodes, column_mm, full_mm, max_height_mm, widths, war
             )
             declared = [None] * len(shapes)
         for shape, width in zip(shapes, declared, strict=True):
-            _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings)
+            _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings, section_sizes)
         if shapes:
             story.save()
     if any(remaining.values()):
         warnings.append("The HTML has footnote images but Word has no footnotes part.")
 
 
-def _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings):
+def _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, warnings, section_sizes):
     node = shape._inline
     cell_widths = []
     while node.getparent() is not None and node.getparent().tag != qn("w:body"):
@@ -278,6 +278,10 @@ def _fit_picture(shape, width, wide_nodes, column_mm, full_mm, max_height_mm, wa
             if cell_width is not None and cell_width.get(qn("w:type")) == "dxa":
                 cell_widths.append(Mm(max(1, int(cell_width.get(qn("w:w"))) * 25.4 / 1440 - 4)))
     limit = Mm(full_mm if node in wide_nodes else column_mm)
+    if node in section_sizes:
+        usable_width, usable_height, _ = section_sizes[node]
+        limit = Mm(usable_width)
+        max_height_mm = max(1, usable_height - 25)
     if cell_widths:
         limit = min(limit, *cell_widths)
     desired = min(limit, shape.width)
