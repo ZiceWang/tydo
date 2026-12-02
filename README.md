@@ -46,7 +46,11 @@ Run `uv sync`, `uv run ruff check`, and `uv run pytest`. See the
 ```powershell
 uv run typ2docx examples/stress.typ --typst-input rows=480 -o work/stress.docx --strict
 uv run typ2docx examples/stress.typ --typst-input mode=edge -o work/edge.docx
+uv run typ2docx examples/font-gallery.typ -o work/font-gallery.docx --strict
 ```
+
+The [font gallery](examples/font-gallery.typ) uses installed font families and shows
+CJK and Latin specimens, script-specific fonts, inline changes, and editable grid cells.
 
 The pipeline queries Typst's page layout and normalizes its HTML for Pandoc.
 It then restores native Word sections, equations, captions and references.
