@@ -9,9 +9,19 @@ from docx.shared import Mm, Pt
 from docx.text.paragraph import Paragraph
 from lxml import html
 
+from ._fonts import FONT_STYLE_PREFIX
 from ._media import picture_stories
 from ._xml import W, element, field, text_run
 from ._xml import element as el
+
+
+def _caption_prefix(caption):
+    yield caption, "text"
+    for child in caption:
+        if child.tag != "span" or not child.get("custom-style", "").startswith(FONT_STYLE_PREFIX):
+            break
+        yield child, "text"
+        yield child, "tail"
 
 
 def prepare_figures(tree, metadata, warnings, positions=None):
@@ -65,7 +75,9 @@ def prepare_figures(tree, metadata, warnings, positions=None):
         caption_field = False
         if caption is not None and meta["numbered"] and meta["decimal"]:
             # Only replace the prefix text. Keep links, inline math and emphasis intact.
-            match = re.match(r"^(\D*?)(\d+)(?=\s|[:：.]|$)", caption.text or "")
+            slots = list(_caption_prefix(caption))
+            prefix = "".join(getattr(node, attribute) or "" for node, attribute in slots)
+            match = re.match(r"^(\D*?)(\d+)(?=\s|[:：.]|$)", prefix)
             if match:
                 expected = counts[kind]
                 if int(match[2]) != expected:
@@ -73,11 +85,15 @@ def prepare_figures(tree, metadata, warnings, positions=None):
                         f"{node.get('id', i)} uses a reset/custom counter; caption stays static."
                     )
                 else:
-                    caption.text = (
-                        (caption.text or "")[: match.start(2)]
-                        + token
-                        + (caption.text or "")[match.end(2) :]
-                    )
+                    offset = 0
+                    for part, attribute in slots:
+                        value = getattr(part, attribute) or ""
+                        left, right = match.start(2) - offset, match.end(2) - offset
+                        offset += len(value)
+                        if left >= len(value) or right <= 0:
+                            continue
+                        replacement = value[:left] + token if left >= 0 else ""
+                        setattr(part, attribute, replacement + value[right:])
                     caption_field = True
         if caption is not None and meta["numbered"] and not caption_field:
             warnings.append(
@@ -177,12 +193,14 @@ def restore_captions(body, records):
                     raise ValueError("Caption marker is not in a Word text run.")
                 before, after = text.text.split(record["token"], 1)
                 text.text = before
+                properties = run.find(qn("w:rPr"))
                 nodes = [
                     element("w:bookmarkStart", id=next_id, name=record["bookmark"]),
-                    field(f" SEQ {record['sequence']} \\* ARABIC ", record["number"]),
+                    field(f" SEQ {record['sequence']} \\* ARABIC ", record["number"], properties),
                     element("w:bookmarkEnd", id=next_id),
-                    text_run(after),
                 ]
+                if after:
+                    nodes.append(text_run(after, properties))
                 for offset, node in enumerate(nodes, 1):
                     run.getparent().insert(run.getparent().index(run) + offset, node)
                 next_id += 1
@@ -203,9 +221,17 @@ def restore_captions(body, records):
         match = re.search(r"\d+\s*$", value)
         if not match:
             continue
-        if value[: match.start()]:
-            link.addprevious(text_run(value[: match.start()]))
-        link.addprevious(field(f" REF {record['bookmark']} \\h ", record["number"]))
+        offset = 0
+        for text in link.iter(qn("w:t")):
+            fragment = text.text or ""
+            before = match.start() - offset
+            properties = text.getparent().find(qn("w:rPr"))
+            if before > 0 and fragment:
+                link.addprevious(text_run(fragment[:before], properties))
+            if before < len(fragment):
+                link.addprevious(field(f" REF {record['bookmark']} \\h ", record["number"], properties))
+                break
+            offset += len(fragment)
         link.getparent().remove(link)
         count += 1
     return count

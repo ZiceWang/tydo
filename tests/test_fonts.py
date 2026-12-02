@@ -100,6 +100,74 @@ Normal body.
     assert right.find(f"{W}pPr/{W}jc").get(f"{W}val") == "right"
 
 
+def test_typst_text_colors_survive_word_styles_and_native_fields(tmp_path):
+    source = tmp_path / "colors.typ"
+    source.write_text(
+        """#let tone(hex, body) = text(fill: rgb(hex), body)
+= #tone("#A02040")[Colored heading]
+
+#tone("#147853")[Colored body] *#tone("#8F3FB7")[Colored emphasis]*
+#highlight[#tone("#BF4000")[Colored highlight]].
+
+#link("https://example.org")[Default link] and
+#link("https://example.org")[#tone("#A03262")[Colored link]].
+
+#grid(columns: 2, [Default], tone("#176076", [Colored grid]))
+
+#figure(rect(width: 10mm, height: 8mm), caption: tone("#3F9B14", [Colored caption])) <shape>
+
+#tone("#87501F")[See @shape.]
+Note.#footnote[#tone("#2752B0")[Colored note].]
+
+#set text(fill: rgb("#563F27"))
+#figure(rect(width: 10mm, height: 8mm), caption: [Inherited color]) <second>
+@second
+""",
+        encoding="utf-8",
+    )
+    result = convert(source, options=ConversionOptions(strict=True))
+    assert result.audit["figure_SEQ"] == result.audit["caption_REF"] == 2
+    with ZipFile(result.output) as package:
+        document = etree.fromstring(package.read("word/document.xml"))
+        notes = etree.fromstring(package.read("word/footnotes.xml"))
+        styles = etree.fromstring(package.read("word/styles.xml"))
+    for root, label, rgb in (
+        (document, "Colored heading", "A02040"),
+        (document, "Colored body", "147853"),
+        (document, "Colored emphasis", "8F3FB7"),
+        (document, "Colored highlight", "BF4000"),
+        (document, "Colored link", "A03262"),
+        (document, "Colored grid", "176076"),
+        (document, "Colored caption", "3F9B14"),
+        (notes, "Colored note", "2752B0"),
+    ):
+        [run] = [r for r in root.iter(f"{W}r") if label in "".join(r.itertext())]
+        assert run.find(f"{W}rPr/{W}color").attrib == {f"{W}val": rgb}
+        if label == "Colored highlight":
+            assert run.find(f"{W}rPr/{W}highlight").get(f"{W}val") == "yellow"
+        if label == "Colored link":
+            assert run.getparent().tag == f"{W}hyperlink"
+    hyperlink = styles.find(f"{W}style[@{W}styleId='Hyperlink']")
+    assert hyperlink.find(f"{W}rPr/{W}color").attrib == {f"{W}val": "000000"}
+    instructions = list(document.iter(f"{W}instrText"))
+    first_ref = next(i for i in instructions if i.text.startswith(" REF "))
+    colored_seq = next(i for i in instructions if i.text.startswith(" SEQ "))
+    for instruction, rgb in ((first_ref, "87501F"), (colored_seq, "563F27")):
+        assert instruction.text.endswith(r"\* CHARFORMAT ")
+        code_run = instruction.getparent()
+        result_run = code_run.getnext().getnext()
+        assert code_run.find(f"{W}rPr/{W}color").get(f"{W}val") == rgb
+        assert result_run.find(f"{W}rPr/{W}color").get(f"{W}val") == rgb
+
+
+def test_transparent_text_fill_is_reported(tmp_path):
+    source = tmp_path / "transparent.typ"
+    source.write_text("#text(fill: red.transparentize(45%))[Alpha text.]")
+    result = convert(source)
+    assert result.audit["fonts"]["unsupported_fills"] == {"transparent color": 1}
+    assert any("transparent color" in warning for warning in result.summary["warnings"])
+
+
 def test_table_and_grid_preserve_default_alignment_and_declared_appearance(tmp_path):
     source = tmp_path / "tables.typ"
     source.write_text(

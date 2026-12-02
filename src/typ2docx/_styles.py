@@ -226,9 +226,10 @@ def configure_styles(doc, xlxb, general):
         s.font.size = Pt(9)
         s.paragraph_format.space_before = Pt(0)
         s.paragraph_format.space_after = Pt(0)
-    if not general and (s := _style_by_name("Hyperlink")) is not None:
+    if (s := _style_by_name("Hyperlink")) is not None:
         s.font.color.rgb = RGBColor(0, 0, 0)
-        s.font.underline = False
+        if not general:
+            s.font.underline = False
     return heading_cfg, heading_spacing
 
 

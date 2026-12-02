@@ -69,6 +69,8 @@ def _prepare(source: Path, cfg: ConversionOptions, directory: Path) -> PreparedD
     warnings = []
     font_audit = prepare_font_styles(tree)
     font_audit["enabled"] = cfg.style == "general"
+    for fill, count in sorted(font_audit["unsupported_fills"].items()):
+        warnings.append(f"Unsupported Typst text fill ({fill}) in {count} span(s).")
     _html.prepare_standard_blocks(tree, cfg.style == "general")
     _html.prepare_footnotes(tree)
     semantic = _html.prepare_semantic_blocks(tree)
