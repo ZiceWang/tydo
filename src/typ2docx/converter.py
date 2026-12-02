@@ -20,7 +20,7 @@ from ._prepare import resolve_layout
 from ._semantic import apply_semantic_blocks
 from ._source import compile_html, inspect_source
 from ._svg_html import image_widths, parse_typst_html
-from ._tables import collect_grid_tracks, format_tables
+from ._tables import collect_table_options, format_tables
 from ._toolchain import resolve_tool
 from .model import (
     ConfigurationError,
@@ -195,7 +195,7 @@ def _finish(source, cfg, prepared, output, report_path, custom_margin):
         general,
         xlxb,
         prepared.warnings,
-        collect_grid_tracks(semantic["blocks"]),
+        collect_table_options(semantic["blocks"]),
     )
     _figures.fit_pictures(
         doc,

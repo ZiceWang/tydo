@@ -6,9 +6,50 @@ from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_COLOR_INDEX
 from docx.oxml.ns import qn
 from docx.shared import Pt, RGBColor
+from docx.text.paragraph import Paragraph
 
+from ._fonts import DEFAULT_FAMILY, DEFAULT_SIZE, set_font_families
 from ._xml import W as NS
 from ._xml import element as el
+
+
+def _configure_general_styles(doc):
+    defaults = doc.styles.element.find("w:docDefaults/w:rPrDefault/w:rPr", NS)
+    if defaults is not None:
+        set_font_families(defaults, DEFAULT_FAMILY, DEFAULT_FAMILY)
+    body_names = ("Normal", "Body Text", "First Paragraph", "Compact", "Bibliography")
+    heading_names = tuple(f"Heading {level}" for level in range(1, 10))
+    for name in (*body_names, "Title", *heading_names, "Caption", "Footnote Text"):
+        if name not in doc.styles:
+            continue
+        style = doc.styles[name]
+        set_font_families(style.element.get_or_add_rPr(), DEFAULT_FAMILY, DEFAULT_FAMILY)
+        style.font.color.rgb = RGBColor(0, 0, 0)
+        style.font.size = Pt(DEFAULT_SIZE)
+        if name not in (*body_names, "Title", *heading_names):
+            continue
+        paragraph = style.paragraph_format
+        paragraph.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        paragraph.first_line_indent = Pt(0)
+        paragraph.space_before = Pt(0)
+        paragraph.space_after = Pt(0 if name == "Compact" else DEFAULT_SIZE * 0.75)
+        paragraph.line_spacing = 1.0
+        if name in body_names:
+            continue
+        if name == "Title":
+            scale, above, below = 1.7, 1.125 * 1.7, 0.75 * 1.7
+        else:
+            level = heading_names.index(name) + 1
+            scale = {1: 1.4, 2: 1.2}.get(level, 1)
+            above, below = (1.8 if level == 1 else 1.44), 0.75
+        style.font.size = Pt(round(DEFAULT_SIZE * scale * 2) / 2)
+        style.font.bold = True
+        style.font.italic = False
+        style.font.small_caps = False
+        paragraph.space_before = Pt(DEFAULT_SIZE * above)
+        paragraph.space_after = Pt(DEFAULT_SIZE * below)
+        paragraph.keep_with_next = True
+        paragraph.keep_together = True
 
 
 def configure_styles(doc, xlxb, general):
@@ -34,6 +75,8 @@ def configure_styles(doc, xlxb, general):
             style = prop.find(qn("w:rStyle"))
             if style is not None and style.get(qn("w:val")) == highlight.style_id:
                 prop.get_or_add_highlight().val = WD_COLOR_INDEX.YELLOW
+    if general:
+        _configure_general_styles(doc)
     academic_styles = [
         "Normal",
         "Body Text",
@@ -196,6 +239,21 @@ def format_headings(doc, heading_cfg, heading_spacing, general, xlxb):
         if p.style.name in heading_remap and heading_remap[p.style.name] in doc.styles:
             p.style = heading_remap[p.style.name]
         if general:
+            if p.style.name == "Title" or p.style.name.startswith("Heading "):
+                previous = p._p.getprevious()
+                if previous is None or any(
+                    node.get(qn("w:type")) in ("page", "column")
+                    for node in previous.iter(qn("w:br"))
+                ):
+                    p.paragraph_format.space_before = Pt(0)
+                elif previous.tag == qn("w:p"):
+                    prior = Paragraph(previous, doc)
+                    before = p.style.paragraph_format.space_before or 0
+                    after = prior.paragraph_format.space_after
+                    if after is None:
+                        after = prior.style.paragraph_format.space_after or 0
+                    # Typst collapses adjacent block gaps to the larger one.
+                    p.paragraph_format.space_before = max(0, before - after)
             toc_level = re.fullmatch(r"toc (\d)", p.style.name, re.IGNORECASE)
             if toc_level:
                 p.paragraph_format.left_indent = Pt(14 * (int(toc_level[1]) - 1))

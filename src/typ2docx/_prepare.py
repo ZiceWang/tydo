@@ -73,7 +73,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
     )
     if general:
         layout["not_transferred"] = [
-            "Typst font fallback and shaping, unsupported run sizes, and paragraph spacing.",
+            "Per-glyph font fallback and shaping, special text fills, and exact paragraph line metrics.",
             "Automatic line wrapping, page boundaries, column balancing, and float positions.",
         ]
         layout["approximations"] = []
@@ -88,7 +88,7 @@ def resolve_layout(source, cfg, source_info, tree, typst_diagnostics, temporary)
         if recovered["grid"]:
             layout["approximations"].append(
                 "Grids use Word tables with evaluated fixed, percentage, and fractional tracks. "
-                "Auto tracks are estimated; Typst gaps, row sizes, and cell decoration are not copied."
+                "Auto tracks are estimated. Grid gaps, exact row sizes, and complex cell decoration may differ."
             )
     if recovered["drawing"]:
         layout.setdefault("approximations", []).append(

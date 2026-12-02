@@ -6,18 +6,19 @@ from docx.oxml.ns import qn
 from docx.shared import Mm, Pt
 from docx.table import _Cell
 
+from ._table_styles import style_cell, style_table
 from ._xml import W as NS
 from ._xml import element as el
 
 
-def collect_grid_tracks(blocks):
-    """Associate evaluated grid tracks with their native Word table."""
+def collect_table_options(blocks):
+    """Associate evaluated table options with their native Word table."""
     tables = {}
     for block in blocks:
-        if "grid_tracks" not in block:
+        if "grid_tracks" not in block and "table_properties" not in block:
             continue
         [table] = [node for node in block["members"] if node.tag == qn("w:tbl")]
-        tables[table] = block["grid_tracks"]
+        tables[table] = block
     return tables
 
 
@@ -60,7 +61,7 @@ def format_tables(
     general,
     xlxb,
     warnings,
-    grid_tracks,
+    table_options,
 ):
     # Native data tables, figure sizes and caption grouping.
     data_tables = 0
@@ -86,6 +87,7 @@ def format_tables(
         tw = pr.find(qn("w:tblW"))
         width_unit = tw.get(qn("w:type"))
         grid_widths = [col.width or 0 for col in table.columns]
+        options = table_options.get(table._tbl, {})
         if assignment_role == "cover-page" and count == 2:
             table_width = 160 * 0.82
             widths = [table_width * ratio for ratio in (0.4, 0.6)]
@@ -94,7 +96,7 @@ def format_tables(
             table_width = 160
             widths = [table_width * w / 5.4 for w in (0.9, 1.3, 3.2)]
             table.alignment = WD_TABLE_ALIGNMENT.CENTER
-        elif tracks := grid_tracks.get(table._tbl):
+        elif tracks := options.get("grid_tracks"):
             if len(tracks) != count:
                 raise ValueError("Word grid column count differs from the evaluated Typst tracks.")
             widths = _resolve_grid_tracks(tracks, table_width, warnings)
@@ -119,6 +121,9 @@ def format_tables(
             col.width = Mm(w)
         tw.set(qn("w:w"), str(round(table_width * 1440 / 25.4)))
         tw.set(qn("w:type"), "dxa")
+        properties = options.get("table_properties") if general else None
+        if properties:
+            style_table(table, properties)
         if not general:
             for old_borders in list(pr.findall(qn("w:tblBorders"))):
                 pr.remove(old_borders)
@@ -148,6 +153,8 @@ def format_tables(
             for j, span, cell in cells:
                 cell.width = Mm(sum(widths[j : j + span]))
                 if general:
+                    if properties:
+                        style_cell(cell, j, properties, header=i in header_indices)
                     continue
                 cell.vertical_alignment = 1
                 cell_pr = cell._tc.get_or_add_tcPr()

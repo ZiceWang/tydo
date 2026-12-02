@@ -19,6 +19,7 @@ from ._drawings import (
 from ._fonts import FONT_MARKERS, FONT_RULE, normalize_font_probe_math
 from ._html import discard_unused_math_styles
 from ._svg_html import parse_typst_html
+from ._table_styles import TABLE_MARKERS, TABLE_PROBE
 from .model import ConversionError
 
 
@@ -150,9 +151,9 @@ def inspect_paged_layout(source, root, inputs, *, typst):
     return [], None
 
 
-def _has_supported_marker_parent(mark):
+def _has_supported_marker_parent(mark, kind=None):
     parent = mark.getparent()
-    kind = mark.get("data-tw-auto-break")
+    kind = kind or mark.get("data-tw-auto-break")
     if kind in ("grid", "left", "center", "right"):
         # Pandoc unfolds plain block wrappers into the surrounding Word story.
         while parent.tag == "div" and not parent.attrib:
@@ -217,7 +218,8 @@ def recover_html_layout(
             return fallback, recovered, f"{reason} {other}" if other else reason
         return tree, counts, reason
 
-    probe = """#show pagebreak: it => if not it.weak and it.to == none {
+    probe = TABLE_PROBE if include_fonts else "#let tw-table-properties(it) = none\n"
+    probe += """#show pagebreak: it => if not it.weak and it.to == none {
   html.elem("div", attrs: ("data-tw-auto-break": "page"))[]
 } else { it }
 #show colbreak: it => if not it.weak {
@@ -293,6 +295,8 @@ def recover_html_layout(
       it.columns.map(track => track.ratio / 1%)
     } else { () }
     let attrs = ("data-tw-auto-break": "grid")
+    let properties = tw-table-properties(it)
+    if properties != none { attrs.insert("data-tw-table-properties", json.encode(properties)) }
     if weights.len() > 0 { attrs.insert("data-tw-grid-percent", weights.map(str).join(",")) }
     if fixed or mixed {
       let tracks = it.columns.enumerate().map(((index, track)) => {
@@ -349,6 +353,13 @@ def recover_html_layout(
         )
         return rejected(f"HTML layout replay failed: {error or 'no diagnostic available'}.")
     candidate = parse_typst_html(output.read_bytes())
+    for marker in candidate.xpath(TABLE_MARKERS):
+        if (
+            marker.xpath('ancestor::*[@data-tw-auto-break="grid"]')
+            or marker.find("table") is None
+            or not _has_supported_marker_parent(marker, kind="grid")
+        ):
+            marker.drop_tag()
     unsupported = set()
     for mark in candidate.xpath("//*[@data-tw-auto-break]"):
         if _has_supported_marker_parent(mark):
@@ -367,8 +378,11 @@ def recover_html_layout(
     marks = stripped.xpath("//*[@data-tw-auto-break]")
     drawing_marks = stripped.xpath(DRAWING_XPATH) if drawings else []
     font_marks = stripped.xpath(FONT_MARKERS) if include_fonts else []
-    if not marks and not drawing_marks and not font_marks and not unsupported:
+    table_marks = stripped.xpath(TABLE_MARKERS)
+    if not marks and not drawing_marks and not font_marks and not table_marks and not unsupported:
         return tree, counts, None
+    for marker in table_marks:
+        marker.drop_tag()
     for mark in marks:
         mark.drop_tree()
     for span in font_marks:
@@ -400,14 +414,17 @@ def recover_html_layout(
                 for weight in weights.split(","):
                     tracks.append(html.Element("col", style=f"width: {weight}%"))
                 table.insert(0, tracks)
-            if "data-tw-grid-tracks" in mark.attrib:
-                mark.set("data-tw", "sized-grid")
+            if "data-tw-grid-tracks" in mark.attrib or "data-tw-table-properties" in mark.attrib:
+                mark.set("data-tw", "source-table")
         else:
             counts[kind] += 1
             mark.set("data-tw", "page-break" if columns == 1 else f"{kind}-break")
     counts["drawing"] = len(drawing_marks)
     if drawing_marks:
         unwrap_drawing_images(candidate)
+    for marker in candidate.xpath(TABLE_MARKERS):
+        marker.set("data-tw", "source-table")
+        marker.set("data-tw-table-properties", marker.attrib.pop("data-tw-table-probe"))
     # Typst can issue one warning for several calls to the same custom function.
     # Keep the warnings for any feature whose discarded marker could match one.
     mapped_messages = ignored - {

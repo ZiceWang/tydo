@@ -124,8 +124,13 @@ def prepare_semantic_blocks(tree):
             node.addprevious(before)
             node.addnext(after)
             block = dict(index=blk_i, start=start, end=end, role=role)
-            if role == "sized-grid" and "data-tw-grid-tracks" in node.attrib:
-                block["grid_tracks"] = json.loads(node.attrib.pop("data-tw-grid-tracks"))
+            if role == "source-table":
+                for attribute, key in (
+                    ("data-tw-grid-tracks", "grid_tracks"),
+                    ("data-tw-table-properties", "table_properties"),
+                ):
+                    if attribute in node.attrib:
+                        block[key] = json.loads(node.attrib.pop(attribute))
             blocks.append(block)
     return dict(sections=sections, blocks=blocks, flow_breaks=flow_breaks, journal=journal)
 
