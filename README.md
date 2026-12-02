@@ -9,9 +9,9 @@ what I needed for Word review. I wanted two-column layouts, editable equations
 and grids, and working cross-references, including in documents assembled
 with custom Typst functions.
 
-The earlier `sghng/typ2docx` used a PDF-to-Word pipeline with a separate pass
-for equations. It focused on preserving math for academic submissions, and
-its repository is now archived. [Project README](https://github.com/sghng/typ2docx#readme)
+For example, [`sghng/typ2docx`](https://github.com/sghng/typ2docx#readme)
+uses a PDF-to-Word pipeline with a separate pass for equations, focusing on
+preserving math for academic submissions.
 
 I wanted to start from first principles. Let Typst evaluate the source,
 then ask which parts Word can represent natively. This converter combines
