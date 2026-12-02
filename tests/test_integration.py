@@ -1,6 +1,8 @@
 """End-to-end CLI regressions with Typst and Pandoc."""
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -41,6 +43,21 @@ def convert(source, target, *args):
 
 def fields(xml):
     return xml.xpath("//w:fldSimple/@w:instr", namespaces=NS)
+
+
+def test_cli_color_modes_keep_the_same_help_text():
+    def help_output(*options):
+        return subprocess.check_output(
+            [sys.executable, "-m", "typ2docx", "--help", *options],
+            env={**os.environ, "NO_COLOR": "1", "TERM": "dumb"},
+            encoding="utf-8",
+        )
+
+    plain = help_output()
+    colored = help_output("--color", "always")
+    assert "\x1b[" not in plain
+    assert "\x1b[" in colored
+    assert re.sub(r"\x1b\[[0-9;]+m", "", colored) == plain == help_output("--color", "never")
 
 
 def test_original_paper(tmp_path):

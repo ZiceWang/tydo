@@ -7,14 +7,43 @@ from contextlib import nullcontext
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
+from typing import TextIO
 
 from rich.console import Console, Group
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
+from rich.theme import Theme
 
 from .converter import convert
 from .model import ConfigurationError, ConversionError, ConversionOptions, ConversionResult
+
+_THEME = Theme(
+    {
+        "accent": "bold bright_cyan",
+        "frame": "cyan",
+        "option": "bold cyan",
+        "value": "bold",
+        "muted": "dim",
+        "success": "bold black on bright_green",
+        "attention": "bold black on bright_yellow",
+        "failure": "bold bright_white on red",
+        "warning": "bold yellow",
+    }
+)
+
+
+def _console(file: TextIO, color: str) -> Console:
+    if color == "always":
+        return Console(
+            file=file,
+            theme=_THEME,
+            color_system="standard",
+            force_terminal=True,
+            no_color=False,
+            legacy_windows=False,
+        )
+    return Console(file=file, theme=_THEME, color_system=None if color == "never" else "auto")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -23,15 +52,23 @@ def _parser() -> argparse.ArgumentParser:
         usage="%(prog)s (SOURCE | --input SOURCE) [-o FILE] [options]",
         description="Convert a Typst document to editable Word.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=False,
         epilog=(
-            "Examples\n"
+            "Examples:\n"
             "  typ2docx paper.typ\n"
             "  typ2docx paper/main.typ --root . -o draft.docx --strict\n"
             "  typ2docx paper.typ --json"
         ),
     )
     parser.add_argument("source", type=Path, nargs="?", metavar="SOURCE", help="Entry .typ file")
+    parser.add_argument("-h", "--help", action="store_true", help="Show this help and exit")
     parser.add_argument("--version", action="version", version=f"%(prog)s {version('typ2docx')}")
+    parser.add_argument(
+        "--color",
+        choices=("auto", "always", "never"),
+        default="auto",
+        help="Terminal color mode (default: auto)",
+    )
 
     files = parser.add_argument_group("Files and output")
     files.add_argument("--input", type=Path, metavar="SOURCE", help="Alias for SOURCE")
@@ -83,6 +120,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _print_help(parser: argparse.ArgumentParser, console: Console) -> None:
+    if console.color_system is None or console.no_color:
+        parser.print_help(file=console.file)
+        return
+    help_text = Text(parser.format_help().rstrip("\n"))
+    help_text.highlight_regex(r"(?m)^(?:usage:|[^\s:\n][^:\n]*:$)", "accent")
+    help_text.highlight_regex(r"(?<!\S)-{1,2}[a-z][a-z-]*\b", "option")
+    help_text.highlight_regex(r"\btyp2docx\b", "accent")
+    console.print(help_text, soft_wrap=True)
+
+
 def _notices(result: ConversionResult) -> list[str]:
     audit = result.audit
     notices = []
@@ -99,32 +147,34 @@ def _notices(result: ConversionResult) -> list[str]:
 def _print_result(console: Console, result: ConversionResult, elapsed: float, notices: int) -> None:
     title = "Converted with notices" if notices else "Conversion complete"
     heading = Text.assemble(
-        (title, "bold yellow" if notices else "bold green"),
-        (f"  {elapsed:.2f} s", "dim"),
+        (f" {title} ", "attention" if notices else "success"),
+        (f"  {elapsed:.2f} s", "muted"),
     )
     files = Table.grid(padding=(0, 2), expand=True)
-    files.add_column(style="bold cyan", no_wrap=True)
+    files.add_column(style="option", no_wrap=True)
     files.add_column()
-    files.add_row("DOCX", Text(str(result.output)))
+    files.add_row("DOCX", Text(str(result.output), style="value"))
     files.add_row("Audit", Text(str(result.report)))
 
     layout = result.audit["layout"]
-    columns = layout["applied_mm"]["columns"]
-    stats = [f"Layout {layout['profile']}", f"{columns} column" + ("s" if columns != 1 else "")]
-    for count, name in (
-        (result.summary["data_tables"], "table"),
-        (result.audit["omml"], "formula"),
-        (result.audit["footnotes"], "footnote"),
-        (notices, "notice"),
+    stats = Text.assemble("Layout ", (layout["profile"], "accent"))
+    for count, unit, color in (
+        (layout["applied_mm"]["columns"], "column", "accent"),
+        (result.summary["data_tables"], "table", "accent"),
+        (result.audit["omml"], "formula", "accent"),
+        (result.audit["footnotes"], "footnote", "accent"),
+        (notices, "notice", "warning"),
     ):
         if count:
-            stats.append(f"{count} {name}" + ("s" if count != 1 else ""))
+            stats.append("  ·  ", style="muted")
+            stats.append(str(count), style=color)
+            stats.append(f" {unit}" + ("s" if count != 1 else ""))
     console.print(
         Panel(
-            Group(heading, Text(), files, Text(), Text("  ·  ".join(stats), style="dim")),
-            title=Text("typ2docx", style="bold cyan"),
+            Group(heading, Text(), files, Text(), stats),
+            title=Text("typ2docx", style="accent"),
             title_align="left",
-            border_style="cyan",
+            border_style="frame",
             padding=(1, 2),
             width=min(console.width, 88),
         )
@@ -134,6 +184,9 @@ def _print_result(console: Console, result: ConversionResult, elapsed: float, no
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.help:
+        _print_help(parser, _console(sys.stdout, args.color))
+        return 0
     if (args.source is None) == (args.input is None):
         parser.error("give one source file, as a positional argument or --input")
     source = args.source or args.input
@@ -141,13 +194,21 @@ def main(argv: list[str] | None = None) -> int:
         **{
             key: value
             for key, value in vars(args).items()
-            if key not in ("source", "input", "output", "json")
+            if key not in ("source", "input", "output", "json", "help", "color")
         }
     )
-    console = Console() if sys.stdout.isatty() and not args.json else None
-    diagnostics = Console(stderr=True) if console is not None and sys.stderr.isatty() else None
+    console = _console(sys.stdout, args.color) if sys.stdout.isatty() and not args.json else None
+    diagnostics = (
+        _console(sys.stderr, args.color)
+        if not args.json and (sys.stderr.isatty() or args.color == "always")
+        else None
+    )
     progress = (
-        console.status(Text.assemble(("Converting ", "bold cyan"), source.name), spinner="dots")
+        console.status(
+            Text.assemble(("Converting ", "accent"), source.name),
+            spinner="dots",
+            spinner_style="accent",
+        )
         if console is not None
         else nullcontext()
     )
@@ -161,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         if diagnostics is None:
             print(f"typ2docx: {exc}", file=sys.stderr)
         else:
-            diagnostics.print(Text("Conversion stopped", style="bold red"))
+            diagnostics.print(Text(" Conversion stopped ", style="failure"))
             diagnostics.print(Text(str(exc)))
         return 1
     elapsed = perf_counter() - started
@@ -169,12 +230,12 @@ def main(argv: list[str] | None = None) -> int:
     if console is not None:
         _print_result(console, result, elapsed, len(notices))
     if notices and diagnostics is not None:
-        diagnostics.print(Text("Conversion notices", style="bold yellow"))
+        diagnostics.print(Text("Conversion notices", style="warning"))
     for message in notices:
         if diagnostics is None:
             print(message, file=sys.stderr)
         else:
-            diagnostics.print(Text("  " + message))
+            diagnostics.print(Text.assemble(("  • ", "warning"), message))
     if console is None:
         print(json.dumps(result.summary, ensure_ascii=False))
     return 0
