@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     env:
       TYPST_VERSION: "0.15.1"
       PANDOC_VERSION: "3.14"
@@ -24,18 +24,28 @@ jobs:
           enable-cache: true
 
       - name: Install Typst and Pandoc
+        shell: pwsh
         run: |
-          mkdir -p "$HOME/.local/bin"
-          curl -fsSL "https://github.com/typst/typst/releases/download/v${TYPST_VERSION}/typst-x86_64-unknown-linux-musl.tar.xz" \
-            | tar -xJ --strip-components=1 -C "$HOME/.local/bin" "typst-x86_64-unknown-linux-musl/typst"
-          curl -fsSL "https://github.com/jgm/pandoc/releases/download/${PANDOC_VERSION}/pandoc-${PANDOC_VERSION}-linux-amd64.tar.gz" \
-            | tar -xz --strip-components=2 -C "$HOME/.local/bin" "pandoc-${PANDOC_VERSION}/bin/pandoc"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          $binDir = Join-Path $env:RUNNER_TEMP "tydo-bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+
+          $typstZip = Join-Path $env:RUNNER_TEMP "typst.zip"
+          Invoke-WebRequest -Uri "https://github.com/typst/typst/releases/download/v$($env:TYPST_VERSION)/typst-x86_64-pc-windows-msvc.zip" -OutFile $typstZip
+          Expand-Archive -Path $typstZip -DestinationPath (Join-Path $env:RUNNER_TEMP "typst") -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "typst\typst-x86_64-pc-windows-msvc\typst.exe") $binDir
+
+          $pandocZip = Join-Path $env:RUNNER_TEMP "pandoc.zip"
+          Invoke-WebRequest -Uri "https://github.com/jgm/pandoc/releases/download/$($env:PANDOC_VERSION)/pandoc-$($env:PANDOC_VERSION)-windows-x86_64.zip" -OutFile $pandocZip
+          Expand-Archive -Path $pandocZip -DestinationPath (Join-Path $env:RUNNER_TEMP "pandoc") -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "pandoc\pandoc-$($env:PANDOC_VERSION)\pandoc.exe") $binDir
+
+          Add-Content -Path $env:GITHUB_PATH -Value $binDir
 
       - name: Verify toolchain
+        shell: pwsh
         run: |
           typst --version
-          pandoc --version | head -n 2
+          pandoc --version | Select-Object -First 2
 
       - name: Install dependencies
         run: uv sync --locked
